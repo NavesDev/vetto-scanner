@@ -1,0 +1,71 @@
+// The only place that talks to the core (through Tauri commands). In a plain
+// browser (UI development) it answers with sample data instead.
+import type { EnginesStatus, SavedReport, ScanResult, Stage } from "./types";
+import { sampleEngines, sampleHistory, sampleReport } from "./mock";
+
+export const inTauri = (): boolean => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<T>(cmd, args);
+}
+
+export type ModeChoice = "auto" | "simple" | "composite";
+
+export async function scan(paths: string[], mode: ModeChoice, offline: boolean): Promise<ScanResult> {
+  if (!inTauri()) {
+    await new Promise((r) => setTimeout(r, 1200));
+    return { report: { ...sampleReport, input: paths }, savedTo: sampleHistory[0].path, saveError: null };
+  }
+  return call<ScanResult>("scan", { paths, mode, offline });
+}
+
+export async function cancelScan(): Promise<void> {
+  if (inTauri()) await call("cancel_scan");
+}
+
+export async function onProgress(handler: (s: Stage) => void): Promise<() => void> {
+  if (!inTauri()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<Stage>("scan-progress", (e) => handler(e.payload));
+}
+
+export async function listReports(): Promise<{ reports: SavedReport[]; unreadable: number }> {
+  if (!inTauri()) return { reports: sampleHistory, unreadable: 0 };
+  return call("list_reports");
+}
+
+export async function enginesStatus(): Promise<EnginesStatus> {
+  if (!inTauri()) return sampleEngines;
+  return call("engines_status");
+}
+
+export async function updateEngines(): Promise<string[]> {
+  if (!inTauri()) return ["daily.cvd database is up-to-date"];
+  return call("update_engines");
+}
+
+export async function setKey(key: string): Promise<void> {
+  if (inTauri()) await call("set_key", { key });
+}
+
+export async function clearKey(): Promise<boolean> {
+  if (!inTauri()) return false;
+  return call("clear_key");
+}
+
+export async function pick(folder: boolean): Promise<string[]> {
+  if (!inTauri()) return [folder ? "D:\\Games\\Example" : "D:\\Downloads\\file.zip"];
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const r = await open({ directory: folder, multiple: !folder });
+  if (r === null) return [];
+  return Array.isArray(r) ? r : [r];
+}
+
+export async function onDrop(handler: (paths: string[]) => void): Promise<() => void> {
+  if (!inTauri()) return () => {};
+  const { getCurrentWebview } = await import("@tauri-apps/api/webview");
+  return getCurrentWebview().onDragDropEvent((e) => {
+    if (e.payload.type === "drop") handler(e.payload.paths);
+  });
+}

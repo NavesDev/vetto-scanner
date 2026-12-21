@@ -10,19 +10,16 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use vetto_core::clock::SystemClock;
-use vetto_core::engines::clamav::{self, ClamavConfig};
-use vetto_core::engines::defender::DefenderConfig;
-use vetto_core::engines::freshclam::{self, FreshclamConfig};
-use vetto_core::engines::virustotal::client::{ApiKey, PUBLIC_API, VtClient};
-use vetto_core::inventory::InventoryConfig;
+use vetto_core::engines::freshclam;
+use vetto_core::engines::virustotal::client::ApiKey;
+use vetto_core::locations::reports as reports_dir;
 use vetto_core::platform::credentials;
-use vetto_core::platform::signature::SignatureConfig;
 use vetto_core::report::Mode;
-use vetto_core::scan::{self, ScanConfig, Services, Stage, VtUnused};
+use vetto_core::scan::{self, Services, Stage};
+use vetto_core::setup::{self, vt_key};
 use vetto_core::store;
 use vetto_core::verdict::exit_code;
 
@@ -126,114 +123,19 @@ enum ConfigAction {
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
-fn local_app_data() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA")
-        .map_or_else(|| PathBuf::from("."), PathBuf::from)
-        .join("Vetto")
-}
-
-/// Where things live. Environment variables override the defaults (for tests and portable use).
-fn env_path(var: &str, default: impl FnOnce() -> PathBuf) -> PathBuf {
-    std::env::var_os(var).map_or_else(default, PathBuf::from)
-}
-
-fn reports_dir() -> PathBuf {
-    env_path("VETTO_REPORTS_DIR", || local_app_data().join("reports"))
-}
-
-fn clamav_dir() -> PathBuf {
-    let exe_dir = std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(PathBuf::from))
-        .unwrap_or_default();
-    env_path("VETTO_CLAMAV_DIR", || exe_dir.join("clamav"))
-}
-
-fn clamav_db() -> PathBuf {
-    env_path("VETTO_CLAMAV_DB", || {
-        local_app_data().join("clamav").join("db")
-    })
-}
-
-#[derive(serde::Serialize, Clone, Copy, PartialEq, Eq, Debug)]
-#[serde(rename_all = "snake_case")]
-enum KeySource {
-    Environment,
-    CredentialManager,
-}
-
-/// D6: `VT_API_KEY` overrides the key stored in Credential Manager. Never printed.
-fn vt_key() -> Result<Option<(ApiKey, KeySource)>, vetto_core::error::SystemError> {
-    if let Some(k) = std::env::var("VT_API_KEY").ok().and_then(ApiKey::new) {
-        return Ok(Some((k, KeySource::Environment)));
-    }
-    Ok(credentials::get()?.map(|k| (k, KeySource::CredentialManager)))
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct EnginesStatus {
-    clamav: ClamavStatus,
-    defender: DefenderStatus,
-    virustotal: VtStatus,
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ClamavStatus {
-    clamscan: String,
-    version: Option<String>,
-    database: String,
-    daily_version: Option<u32>,
-    database_built_at: Option<String>,
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct DefenderStatus {
-    mpcmdrun: String,
-    found: bool,
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct VtStatus {
-    key_source: Option<KeySource>,
-}
-
 /// `engines status` exits 0 when ClamAV (with a database) and Defender are
 /// ready, 2 otherwise. `engines update` runs FreshClam.
 fn engines_cmd(action: EnginesAction) -> ExitCode {
-    let clam = ClamavConfig::new(clamav_dir().join("clamscan.exe"), clamav_db());
     match action {
         EnginesAction::Status { json } => {
-            let version = clamav::version(&clam, &STOP).ok();
-            let db = clamav::database_info(&clam.database);
-            let defender = DefenderConfig::default();
-            let key_source = match vt_key() {
-                Ok(k) => k.map(|(_, s)| s),
+            let status = match setup::engines_status(&STOP) {
+                Ok(s) => s,
                 Err(e) => {
                     eprintln!("vetto: {}", render::esc(&e.message));
                     return ExitCode::from(exit_code::ERROR);
                 }
             };
-            let status = EnginesStatus {
-                clamav: ClamavStatus {
-                    clamscan: clam.clamscan.to_string_lossy().into_owned(),
-                    version,
-                    database: clam.database.to_string_lossy().into_owned(),
-                    daily_version: db.as_ref().map(|d| d.daily_version),
-                    database_built_at: db.map(|d| d.built_at),
-                },
-                defender: DefenderStatus {
-                    mpcmdrun: defender.mpcmdrun.to_string_lossy().into_owned(),
-                    found: defender.mpcmdrun.is_file(),
-                },
-                virustotal: VtStatus { key_source },
-            };
-            let ready = status.clamav.version.is_some()
-                && status.clamav.daily_version.is_some()
-                && status.defender.found;
+            let ready = status.ready();
             if json {
                 if !print_json(&status) {
                     return ExitCode::from(exit_code::ERROR);
@@ -251,15 +153,7 @@ fn engines_cmd(action: EnginesAction) -> ExitCode {
             if ctrlc::set_handler(|| STOP.store(true, Ordering::Relaxed)).is_err() {
                 eprintln!("vetto: Ctrl+C will end the process");
             }
-            let cfg = FreshclamConfig {
-                freshclam: clamav_dir().join("freshclam.exe"),
-                config_file: clam.database.parent().map_or_else(
-                    || clam.database.join("freshclam.conf"),
-                    |p| p.join("freshclam.conf"),
-                ),
-                database: clam.database.clone(),
-                timeout: Duration::from_secs(30 * 60),
-            };
+            let cfg = setup::freshclam_config();
             eprintln!("Updating the ClamAV database (about 110 MB the first time)…");
             match freshclam::update(&cfg, &STOP) {
                 Ok(lines) => {
@@ -396,8 +290,6 @@ fn scan_cmd(paths: &[PathBuf], mode: ModeArg, json: bool, offline: bool) -> Exit
             }
         }
     }
-    let clamav_dir = clamav_dir();
-    let clamav_db = clamav_db();
     let reports = reports_dir();
 
     let key = if offline {
@@ -411,26 +303,13 @@ fn scan_cmd(paths: &[PathBuf], mode: ModeArg, json: bool, offline: bool) -> Exit
             }
         }
     };
-    let vt_unused = if offline {
-        VtUnused::Offline
-    } else {
-        VtUnused::NotConfigured
+    let client = key.map(setup::vt_client);
+    let mode = match mode {
+        ModeArg::Auto => None,
+        ModeArg::Simple => Some(Mode::Simple),
+        ModeArg::Composite => Some(Mode::Composite),
     };
-    let client = key.map(|k| VtClient::new(PUBLIC_API, k, Duration::from_secs(30)));
-
-    let cfg = ScanConfig {
-        clamav: ClamavConfig::new(clamav_dir.join("clamscan.exe"), clamav_db),
-        defender: DefenderConfig::default(),
-        inventory: InventoryConfig::default(),
-        signature: SignatureConfig::default(),
-        mode: match mode {
-            ModeArg::Auto => None,
-            ModeArg::Simple => Some(Mode::Simple),
-            ModeArg::Composite => Some(Mode::Composite),
-        },
-        vt_unused,
-        vt_cache: Some(env_path("VETTO_CACHE_DIR", || local_app_data().join("cache")).join("vt")),
-    };
+    let cfg = setup::scan_config(mode, offline);
     let progress = |s: Stage| {
         let msg = match s {
             Stage::Inventory => "Listing files…".to_owned(),
@@ -441,7 +320,7 @@ fn scan_cmd(paths: &[PathBuf], mode: ModeArg, json: bool, offline: bool) -> Exit
                 format!("VirusTotal: looking up {hashes} hash(es), 4 per minute…")
             }
             Stage::Verdict => "Deciding verdicts…".to_owned(),
-            Stage::Warning(w) => format!("warning: {}", render::esc(&w)),
+            Stage::Warning { message } => format!("warning: {}", render::esc(&message)),
         };
         eprintln!("{msg}");
     };

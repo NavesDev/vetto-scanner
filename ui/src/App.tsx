@@ -1,0 +1,134 @@
+import { useCallback, useEffect, useState } from "react";
+import { cancelScan, enginesStatus, onProgress, scan, type ModeChoice } from "./api";
+import { detectLang, type Lang } from "./shared/i18n";
+import type { Finding, ScanResult, SavedReport, Stage } from "./types";
+import { Icon } from "./icons";
+import { LangContext, useT } from "./ui";
+import { Home } from "./screens/Home";
+import { Scanning } from "./screens/Scanning";
+import { Result } from "./screens/Result";
+import { Detail } from "./screens/Detail";
+import { History } from "./screens/History";
+import { Settings, type Theme } from "./screens/Settings";
+
+type View =
+  | { name: "home" }
+  | { name: "scanning"; inputs: string[] }
+  | { name: "result"; result: ScanResult }
+  | { name: "detail"; result: ScanResult; finding: Finding; from: "result" | "history" }
+  | { name: "history" }
+  | { name: "settings" };
+
+function applyTheme(theme: Theme) {
+  const dark = theme === "dark" || (theme === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+}
+
+function Nav(props: { current: "home" | "history" | "settings"; go: (v: View) => void; busy: boolean }) {
+  const { t } = useT();
+  const items = [
+    ["home", t("nav.scan"), Icon.home],
+    ["history", t("nav.history"), Icon.hist],
+    ["settings", t("nav.settings"), Icon.gear],
+  ] as const;
+  return (
+    <nav className="nav glass" aria-label="Vetto">
+      {items.map(([k, label, I]) => (
+        <button key={k} aria-current={props.current === k ? "page" : undefined} disabled={props.busy}
+          onClick={() => props.go({ name: k } as View)}>
+          <I />
+          <span>{label}</span>
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+export function App() {
+  const [lang, setLangState] = useState<Lang>(() => (localStorage.getItem("lang") as Lang | null) ?? detectLang(navigator.language));
+  const [theme, setThemeState] = useState<Theme>(() => (localStorage.getItem("theme") as Theme | null) ?? "system");
+  const [view, setView] = useState<View>({ name: "home" });
+  const [stages, setStages] = useState<Stage[]>([]);
+  const [cancelling, setCancelling] = useState(false);
+  const [hasKey, setHasKey] = useState(true);
+  const [fatal, setFatal] = useState<string | null>(null);
+
+  useEffect(() => {
+    applyTheme(theme);
+    localStorage.setItem("theme", theme);
+  }, [theme]);
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    localStorage.setItem("lang", lang);
+  }, [lang]);
+
+  const checkKey = useCallback(() => {
+    enginesStatus().then((s) => setHasKey(s.virustotal.keySource !== null), () => setHasKey(false));
+  }, []);
+  useEffect(checkKey, [checkKey]);
+
+  useEffect(() => {
+    let stop: (() => void) | undefined;
+    void onProgress((s) => setStages((prev) => [...prev, s])).then((u) => (stop = u));
+    return () => stop?.();
+  }, []);
+
+  const start = useCallback(async (paths: string[], mode: ModeChoice, offline: boolean) => {
+    setStages([]);
+    setCancelling(false);
+    setFatal(null);
+    setView({ name: "scanning", inputs: paths });
+    try {
+      const result = await scan(paths, mode, offline);
+      setView({ name: "result", result });
+    } catch (e) {
+      // The command itself failed (not a scan error, which comes back as a report).
+      setFatal(String(e));
+      setView({ name: "home" });
+    }
+  }, []);
+
+  const current = view.name === "history" ? "history" : view.name === "settings" ? "settings" : "home";
+  const busy = view.name === "scanning";
+
+  return (
+    <LangContext.Provider value={lang}>
+      <div className="app">
+        <header className="top">
+          <span className="logo"><Icon.logo />Vetto</span>
+          <div className="topseg"><Nav current={current} go={setView} busy={busy} /></div>
+        </header>
+        <main className="main">
+          {fatal && <div className="banner v-r" role="alert">{fatal}</div>}
+          {view.name === "home" && (
+            <Home hasKey={hasKey} onStart={(p, m, o) => void start(p, m, o)} onAddKey={() => setView({ name: "settings" })} />
+          )}
+          {view.name === "scanning" && (
+            <Scanning inputs={view.inputs} stages={stages} cancelling={cancelling}
+              onCancel={() => {
+                setCancelling(true);
+                void cancelScan();
+              }} />
+          )}
+          {view.name === "result" && (
+            <Result result={view.result}
+              onOpen={(f) => setView({ name: "detail", result: view.result, finding: f, from: "result" })}
+              onNew={() => setView({ name: "home" })}
+              onRetryOffline={() => void start(view.result.report.input, "auto", true)}
+              onUpdateDb={() => setView({ name: "settings" })} />
+          )}
+          {view.name === "detail" && (
+            <Detail finding={view.finding} vtStatus={view.result.report.engines.virustotal.status} onBack={() => setView({ name: "result", result: view.result })} />
+          )}
+          {view.name === "history" && (
+            <History onOpen={(s: SavedReport) => setView({ name: "result", result: { report: s.report, savedTo: s.path, saveError: null } })} />
+          )}
+          {view.name === "settings" && (
+            <Settings theme={theme} setTheme={setThemeState} setLang={setLangState} onKeyChange={checkKey} />
+          )}
+        </main>
+      </div>
+    </LangContext.Provider>
+  );
+}
+

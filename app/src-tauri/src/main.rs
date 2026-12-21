@@ -1,0 +1,210 @@
+//! Vetto desktop app (D1): Tauri commands that call the core and hand its
+//! results to the UI. No rules here: the UI only renders `ScanReport`.
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde::Serialize;
+use tauri::{AppHandle, Emitter};
+use vetto_core::clock::SystemClock;
+use vetto_core::engines::freshclam;
+use vetto_core::engines::virustotal::client::ApiKey;
+use vetto_core::error::{Interrupt, SystemError};
+use vetto_core::locations;
+use vetto_core::platform::credentials;
+use vetto_core::report::{Mode, ScanReport};
+use vetto_core::scan::{self, Services, Stage};
+use vetto_core::setup::{self, EnginesStatus};
+use vetto_core::store;
+
+/// Cancel flag for the running scan or database update.
+static STOP: AtomicBool = AtomicBool::new(false);
+/// One scan at a time: engines and the VirusTotal queue are shared.
+static BUSY: AtomicBool = AtomicBool::new(false);
+
+struct BusyGuard;
+
+impl BusyGuard {
+    fn take() -> Result<Self, String> {
+        if BUSY.swap(true, Ordering::SeqCst) {
+            return Err("A scan or update is already running.".to_owned());
+        }
+        STOP.store(false, Ordering::SeqCst);
+        Ok(Self)
+    }
+}
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        BUSY.store(false, Ordering::SeqCst);
+    }
+}
+
+fn msg(e: &SystemError) -> String {
+    e.message.clone()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScanResult {
+    report: ScanReport,
+    /// D9: the report is always written; if that fails the UI says so.
+    saved_to: Option<String>,
+    save_error: Option<String>,
+}
+
+#[tauri::command]
+async fn scan(
+    app: AppHandle,
+    paths: Vec<String>,
+    mode: String,
+    offline: bool,
+) -> Result<ScanResult, String> {
+    let mode = match mode.as_str() {
+        "auto" => None,
+        "simple" => Some(Mode::Simple),
+        "composite" => Some(Mode::Composite),
+        other => return Err(format!("unknown mode: {other}")),
+    };
+    let mut inputs = Vec::with_capacity(paths.len());
+    for p in paths {
+        let abs = std::path::absolute(PathBuf::from(&p))
+            .map_err(|e| format!("cannot resolve a path: {}", e.kind()))?;
+        inputs.push(abs);
+    }
+    if inputs.is_empty() {
+        return Err("Nothing to scan.".to_owned());
+    }
+    let guard = BusyGuard::take()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        let key = if offline {
+            None
+        } else {
+            setup::vt_key().map_err(|e| msg(&e))?.map(|(k, _)| k)
+        };
+        let client = key.map(setup::vt_client);
+        let cfg = setup::scan_config(mode, offline);
+        let progress = |s: Stage| {
+            // A UI that cannot receive progress still gets the final report.
+            let _ = app.emit("scan-progress", s);
+        };
+        let svc = Services {
+            virustotal: client.as_ref().map(|c| c as _),
+            clock: &SystemClock,
+            progress: &progress,
+        };
+        let report = scan::run(&inputs, &cfg, &svc, &STOP);
+        let (saved_to, save_error) = match scan::write_report(&report, &locations::reports()) {
+            Ok(p) => (Some(p.to_string_lossy().into_owned()), None),
+            Err(e) => (None, Some(msg(&e))),
+        };
+        Ok(ScanResult {
+            report,
+            saved_to,
+            save_error,
+        })
+    })
+    .await
+    .map_err(|e| format!("the scan task failed: {e}"))?
+}
+
+#[tauri::command]
+fn cancel_scan() {
+    STOP.store(true, Ordering::SeqCst);
+}
+
+#[derive(Serialize)]
+struct SavedReport {
+    path: String,
+    report: ScanReport,
+}
+
+#[derive(Serialize)]
+struct History {
+    reports: Vec<SavedReport>,
+    unreadable: usize,
+}
+
+#[tauri::command]
+async fn list_reports() -> Result<History, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let l = store::list(&locations::reports()).map_err(|e| msg(&e))?;
+        Ok(History {
+            unreadable: l.unreadable.len(),
+            reports: l
+                .reports
+                .into_iter()
+                .map(|s| SavedReport {
+                    path: s.path.to_string_lossy().into_owned(),
+                    report: s.report,
+                })
+                .collect(),
+        })
+    })
+    .await
+    .map_err(|e| format!("the task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn engines_status() -> Result<EnginesStatus, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let never = AtomicBool::new(false);
+        setup::engines_status(&never).map_err(|e| msg(&e))
+    })
+    .await
+    .map_err(|e| format!("the task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn update_engines() -> Result<Vec<String>, String> {
+    let guard = BusyGuard::take()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        match freshclam::update(&setup::freshclam_config(), &STOP) {
+            Ok(lines) => Ok(lines),
+            Err(Interrupt::Cancelled) => Err("Cancelled.".to_owned()),
+            Err(Interrupt::Failed(e)) => Err(msg(&e)),
+        }
+    })
+    .await
+    .map_err(|e| format!("the task failed: {e}"))?
+}
+
+/// D6: the key goes to Credential Manager and is never logged or sent back.
+#[tauri::command]
+async fn set_key(key: String) -> Result<(), String> {
+    let key = ApiKey::new(key)
+        .ok_or_else(|| "That does not look like a VirusTotal API key.".to_owned())?;
+    tauri::async_runtime::spawn_blocking(move || credentials::set(&key).map_err(|e| msg(&e)))
+        .await
+        .map_err(|e| format!("the task failed: {e}"))?
+}
+
+#[tauri::command]
+async fn clear_key() -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(|| credentials::clear().map_err(|e| msg(&e)))
+        .await
+        .map_err(|e| format!("the task failed: {e}"))?
+}
+
+fn main() {
+    let result = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            scan,
+            cancel_scan,
+            list_reports,
+            engines_status,
+            update_engines,
+            set_key,
+            clear_key
+        ])
+        .run(tauri::generate_context!());
+    if let Err(e) = result {
+        eprintln!("vetto-app: {e}");
+        std::process::exit(1);
+    }
+}

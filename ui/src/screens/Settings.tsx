@@ -1,0 +1,115 @@
+import { useCallback, useEffect, useState } from "react";
+import { clearKey, enginesStatus, setKey, updateEngines } from "../api";
+import type { Lang } from "../shared/i18n";
+import type { EnginesStatus } from "../types";
+import { formatDate } from "../format";
+import { useT } from "../ui";
+
+export type Theme = "light" | "dark" | "system";
+
+export function Settings(props: {
+  theme: Theme;
+  setTheme: (t: Theme) => void;
+  setLang: (l: Lang) => void;
+  onKeyChange: () => void;
+}) {
+  const { t, lang } = useT();
+  const [status, setStatus] = useState<EnginesStatus | null>(null);
+  const [key, setKeyText] = useState("");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [updating, setUpdating] = useState(false);
+
+  const refresh = useCallback(() => {
+    enginesStatus().then(setStatus, (e: unknown) => setMsg({ ok: false, text: String(e) }));
+  }, []);
+  useEffect(refresh, [refresh]);
+
+  const run = async (f: () => Promise<string>) => {
+    try {
+      setMsg({ ok: true, text: await f() });
+    } catch (e) {
+      setMsg({ ok: false, text: String(e) });
+    }
+    refresh();
+    props.onKeyChange();
+  };
+
+  const source = status?.virustotal.keySource;
+  return (
+    <>
+      <h1>{t("settings.title")}</h1>
+      {msg && <div className={`banner ${msg.ok ? "v-g" : "v-r"}`} role="status">{msg.text}</div>}
+      <div className="card glass" style={{ marginTop: 14 }}>
+        <h3>{t("settings.vt")}</h3>
+        <form
+          className="field"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const k = key.trim();
+            setKeyText("");
+            void run(async () => {
+              await setKey(k);
+              return t("settings.vt.saved");
+            });
+          }}
+        >
+          <input type="password" autoComplete="off" spellCheck={false} value={key} onChange={(e) => setKeyText(e.target.value)}
+            aria-label={t("settings.vt.keyLabel")} placeholder={t("settings.vt.keyLabel")} />
+          <button className="btn small" type="submit" disabled={key.trim() === ""}>{t("settings.vt.save")}</button>
+        </form>
+        <p className="small mut">
+          {source === "environment" ? t("settings.vt.fromEnv") : source === "credential_manager" ? t("settings.vt.stored") : t("settings.vt.none")}
+          {source === "credential_manager" && (
+            <>
+              {" "}
+              <button className="link" onClick={() => void run(async () => ((await clearKey()) ? t("settings.vt.removed") : t("settings.vt.none")))}>
+                {t("settings.vt.clear")}
+              </button>
+            </>
+          )}
+        </p>
+      </div>
+      <div className="card glass" style={{ marginTop: 12 }}>
+        <div className="set">
+          <span>
+            {t("settings.clamav")} {status?.clamav.version ?? ""}
+            <br />
+            <span className="small mut">
+              {!status ? "" : !status.clamav.version ? t("settings.clamav.missing")
+                : status.clamav.databaseBuiltAt ? t("settings.clamav.db", { date: formatDate(status.clamav.databaseBuiltAt, lang) })
+                : t("settings.clamav.noDb")}
+            </span>
+          </span>
+          <button className="btn ghost small" disabled={updating || !status?.clamav.version}
+            onClick={() => {
+              setUpdating(true);
+              void run(async () => (await updateEngines()).join("\n")).finally(() => setUpdating(false));
+            }}>
+            {updating ? t("settings.clamav.updating") : t("settings.clamav.update")}
+          </button>
+        </div>
+        <div className="set">
+          <span>{t("settings.defender")}</span>
+          <span className={`pill ${status?.defender.found ? "v-g" : "v-r"}`}>
+            {status ? (status.defender.found ? t("settings.defender.ok") : t("settings.defender.missing")) : ""}
+          </span>
+        </div>
+        <div className="set">
+          <span>{t("settings.theme")}</span>
+          <div className="seg glass" role="group" aria-label={t("settings.theme")}>
+            {(["light", "dark", "system"] as const).map((m) => (
+              <button key={m} aria-pressed={props.theme === m} onClick={() => props.setTheme(m)}>{t(`settings.theme.${m}`)}</button>
+            ))}
+          </div>
+        </div>
+        <div className="set">
+          <span>{t("settings.language")}</span>
+          <div className="seg glass" role="group" aria-label={t("settings.language")}>
+            <button aria-pressed={lang === "pt-BR"} onClick={() => props.setLang("pt-BR")}>Português</button>
+            <button aria-pressed={lang === "en"} onClick={() => props.setLang("en")}>English</button>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

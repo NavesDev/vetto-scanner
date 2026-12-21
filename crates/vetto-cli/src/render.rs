@@ -131,7 +131,7 @@ fn finding(f: &Finding, out: &mut String) {
 }
 
 /// `vetto engines status`.
-pub fn engines(s: &crate::EnginesStatus) -> String {
+pub fn engines(s: &vetto_core::setup::EnginesStatus) -> String {
     let mut out = String::new();
     match &s.clamav.version {
         Some(v) => out.push_str(&format!("ClamAV: {v} ({})\n", esc(&s.clamav.clamscan))),
@@ -156,8 +156,8 @@ pub fn engines(s: &crate::EnginesStatus) -> String {
         ));
     }
     out.push_str(match s.virustotal.key_source {
-        Some(crate::KeySource::Environment) => "VirusTotal: key from VT_API_KEY\n",
-        Some(crate::KeySource::CredentialManager) => {
+        Some(vetto_core::setup::KeySource::Environment) => "VirusTotal: key from VT_API_KEY\n",
+        Some(vetto_core::setup::KeySource::CredentialManager) => {
             "VirusTotal: key in Windows Credential Manager\n"
         }
         None => "VirusTotal: not configured (run `vetto config set-key`)\n",

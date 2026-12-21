@@ -4,3 +4,4 @@ dist/
 *.log
 .env
 *.tmp
+/app/src-tauri/gen/

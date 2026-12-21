@@ -44,7 +44,12 @@ pub struct ScanConfig {
     pub vt_cache: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(
+    tag = "stage",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
 pub enum Stage {
     Inventory,
     Signatures {
@@ -60,7 +65,9 @@ pub enum Stage {
         hashes: usize,
     },
     /// Something the user should know that does not change the result.
-    Warning(String),
+    Warning {
+        message: String,
+    },
     Verdict,
 }
 
@@ -245,7 +252,7 @@ fn scan_into(
                 let cache = cfg.vt_cache.as_ref().map(virustotal::cache::VtCache::new);
                 let (run, r) = virustotal::lookup_all(api, svc.clock, cache.as_ref(), hashes, stop);
                 for w in &run.warnings {
-                    (svc.progress)(Stage::Warning(w.clone()));
+                    (svc.progress)(Stage::Warning { message: w.clone() });
                 }
                 let ok = r.is_ok();
                 if let Err(i) = r {

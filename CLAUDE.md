@@ -40,7 +40,17 @@ $env:VT_API_KEY = "..."                         # overrides the key stored by `v
 $env:VETTO_KEYRING_TEST = "1"                   # lets one test write and remove a test entry in Credential Manager
 ```
 
-UI and app commands will be added with the UI (after the mockup is approved).
+UI (`ui/`, React + Vite) and app (`app/src-tauri`, Tauri 2):
+
+```powershell
+npm --prefix ui install
+npm --prefix ui test                 # i18n key parity, "never safe" wording, formatting
+npm --prefix ui run dev              # UI in a browser with sample data (no Tauri): http://localhost:5173
+npm --prefix ui run build            # builds ui/dist, which the app embeds
+cargo build -p vetto-app --release   # build ui/dist first
+```
+
+The app reads the same environment variables as the CLI. Shared wiring (locations, key, engine status) lives in `vetto-core/src/setup.rs` and `locations.rs`, never in the front ends. The UI's capability allows only core events and the open dialog.
 
 ## Architecture in short
 

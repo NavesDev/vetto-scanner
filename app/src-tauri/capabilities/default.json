@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The main window: core events and the open dialog. No file system, shell or HTTP access from the UI.",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:allow-open"]
+}
