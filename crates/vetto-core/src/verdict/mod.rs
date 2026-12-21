@@ -1,5 +1,6 @@
 //! D5: verdicts and how they combine. Thresholds are in [`rules`].
 
+pub mod evaluate;
 pub mod rules;
 
 use serde::{Deserialize, Serialize};

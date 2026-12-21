@@ -1,6 +1,6 @@
 # Verdict rules
 
-**Rules version: `0.1.0-provisional`.** Recorded in every report as `rulesVersion`.
+**Rules version: `0.2.0-provisional`.** Recorded in every report as `rulesVersion`.
 
 This is the **only** place where thresholds and weights live. Code reads them from `crates/vetto-core/src/verdict/rules.rs`, which mirrors this file; a test checks that the constants below match. Changing a threshold means changing both, bumping `rulesVersion`, and re-running the calibration cases. Architecture decision D5.
 
@@ -31,15 +31,15 @@ Each reason in the report has `source`, `category`, what it saw, and `analyzedAt
    - Known OEM groups (versioned list in `rules.rs`): **BitDefender group** = BitDefender, ALYac, eScan, GData, Emsisoft, MAX, Arcabit, VIPRE, Trellix (FireEye), MicroWorld-eScan.
    - Same normalized label: lowercase, drop generic prefixes (`trojan.`, `gen:`, `win32/`, `w32.`, `heur:`), drop trailing variant suffixes (`.a`, `!mtb`, `#1`, hex ids). Engines whose normalized family token is equal join one group.
    - `independentGroups` is what the thresholds below use.
-3. **Label categories** (first match wins, from `popular_threat_classification` and per-engine labels):
+3. **Label categories.** A label is split into words (letters and digits); the first category with a matching word wins, in table order; no match is `generic`. Tokens mirror `rules.rs` (checked by a test):
 
 | Category | Example tokens |
 |---|---|
-| `specific_malware` | `stealer`, `infostealer`, `ransom`, `rat`, `backdoor`, `banker`, `keylogger`, `miner`, `redline`, `lumma`, `vidar`, `agenttesla`, `njrat`, `asyncrat` |
-| `crack_tool` | `crack`, `hacktool`, `keygen`, `gamehack`, `patcher`, `kepavll`, `riskware.crack` |
-| `pua` | `pua`, `pup`, `adware`, `riskware`, `bundler` |
+| `specific_malware` | `stealer`, `infostealer`, `ransom`, `ransomware`, `rat`, `backdoor`, `banker`, `keylogger`, `miner`, `coinminer`, `redline`, `lumma`, `lummastealer`, `vidar`, `agenttesla`, `njrat`, `asyncrat`, `pws`, `trojanspy`, `spyware` |
+| `crack_tool` | `crack`, `hacktool`, `keygen`, `gamehack`, `patcher`, `kepavll`, `risktool` |
+| `pua` | `pua`, `pup`, `adware`, `riskware`, `bundler`, `unwanted` |
 | `packer` | `packer`, `packed`, `vmprotect`, `themida`, `obfuscated` |
-| `generic` | `generic`, `gen`, `heuristic`, `malicious`, `ai`, `ml`, `score`, `suspicious`, `trojan` with no family |
+| `generic` | anything else (`generic`, `heuristic`, `malicious`, `trojan` with no family, …) |
 
 ### Thresholds (PROVISIONAL, open question 1)
 
@@ -101,3 +101,12 @@ Recorded VirusTotal responses live in `tests/fixtures/virustotal/`. Expected res
 | `UEPrereqSetup_x64.exe` | 0/63 | `Limits.Exceeded` | **inconclusive** (gap, not detection) |
 
 The folder holding all of these is **suspicious**, with the gaps listed.
+
+Only `OnlineFix64.dll` has a recorded-shape fixture (synthetic, see the file); the other cases are built in `verdict/evaluate.rs` tests from the counts above. Replace them with recorded responses once a key is available.
+
+## Interpretations in the code (confirm)
+
+- **Steam emulator signature.** For a `steam_api*.dll` the "not signed by Valve" state is the Steam emulator reason itself, so an invalid signature there does not add the "broken signature" rule. Everywhere else a broken signature is suspicious.
+- **Probable false positive** needs at least one VirusTotal group: a local PUA detection with 0 VirusTotal detections stays plain suspicious. "Strong local signal" means a `specific_malware` local detection, a name trick, a protector or a broken signature.
+- **Removed during the scan** counts whichever local engine noticed it (ClamAV or Defender), since Vetto cannot tell who removed the file.
+- **Families.** Engines are grouped by the first label word that is not a type, platform or variant word (`trojan`, `win64`, `hacktool`, `gen`, `mtb`, hex ids, …). Purely generic labels from different engines stay separate groups.

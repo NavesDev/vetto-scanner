@@ -42,3 +42,40 @@ fn thresholds_match() {
     );
     assert_eq!(doc_value("FP_MAX_GROUPS"), rules::FP_MAX_GROUPS.to_string());
 }
+
+#[test]
+fn fp_categories_match() {
+    let doc: Vec<String> = doc_value("FP_CATEGORIES")
+        .split(',')
+        .map(|s| s.trim().trim_matches('`').to_owned())
+        .collect();
+    assert_eq!(doc, rules::FP_CATEGORIES);
+}
+
+#[test]
+fn oem_group_members_are_in_the_doc() {
+    for (_, members) in rules::OEM_GROUPS {
+        for m in *members {
+            assert!(
+                DOC.contains(m),
+                "{m} missing from the OEM group list in docs/verdict-rules.md"
+            );
+        }
+    }
+}
+
+#[test]
+fn label_tokens_match() {
+    for (row, tokens) in [
+        ("specific_malware", rules::SPECIFIC_MALWARE_TOKENS),
+        ("crack_tool", rules::CRACK_TOOL_TOKENS),
+        ("pua", rules::PUA_TOKENS),
+        ("packer", rules::PACKER_TOKENS),
+    ] {
+        let doc: Vec<String> = doc_value(row)
+            .split(',')
+            .map(|s| s.trim().trim_matches('`').to_owned())
+            .collect();
+        assert_eq!(doc, tokens, "{row}");
+    }
+}
