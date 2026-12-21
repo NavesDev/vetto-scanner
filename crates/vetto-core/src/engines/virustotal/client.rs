@@ -19,6 +19,11 @@ impl ApiKey {
         let k = key.into().trim().to_owned();
         (!k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric())).then_some(Self(k))
     }
+
+    /// For the credential store only. Never print the result.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
 }
 
 impl fmt::Debug for ApiKey {

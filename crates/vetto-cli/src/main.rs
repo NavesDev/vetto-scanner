@@ -18,6 +18,7 @@ use vetto_core::engines::clamav::ClamavConfig;
 use vetto_core::engines::defender::DefenderConfig;
 use vetto_core::engines::virustotal::client::{ApiKey, PUBLIC_API, VtClient};
 use vetto_core::inventory::InventoryConfig;
+use vetto_core::platform::credentials;
 use vetto_core::platform::signature::SignatureConfig;
 use vetto_core::report::Mode;
 use vetto_core::scan::{self, ScanConfig, Services, Stage, VtUnused};
@@ -341,6 +342,51 @@ fn scan_cmd(paths: &[PathBuf], mode: ModeArg, json: bool, offline: bool) -> Exit
     ExitCode::from(report.exit_code())
 }
 
+fn config_cmd(action: ConfigAction) -> ExitCode {
+    use std::io::IsTerminal;
+    let result = match action {
+        ConfigAction::SetKey => {
+            if !std::io::stdin().is_terminal() {
+                eprintln!(
+                    "vetto: set-key needs a terminal; it never reads the key from a pipe or an argument"
+                );
+                return ExitCode::from(exit_code::ERROR);
+            }
+            let typed = match rpassword::prompt_password("VirusTotal API key (not shown): ") {
+                Ok(t) => t,
+                Err(e) => {
+                    eprintln!("vetto: cannot read the key: {}", e.kind());
+                    return ExitCode::from(exit_code::ERROR);
+                }
+            };
+            let Some(key) = ApiKey::new(typed) else {
+                eprintln!(
+                    "vetto: that does not look like a VirusTotal key (letters and digits only)"
+                );
+                return ExitCode::from(exit_code::ERROR);
+            };
+            credentials::set(&key).map(|()| "Key stored in Windows Credential Manager.")
+        }
+        ConfigAction::ClearKey => credentials::clear().map(|had| {
+            if had {
+                "Key removed."
+            } else {
+                "No key was stored."
+            }
+        }),
+    };
+    match result {
+        Ok(msg) => {
+            eprintln!("{msg}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("vetto: {}", render::esc(&e.message));
+            ExitCode::from(exit_code::ERROR)
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let name = match cli.command {
@@ -351,9 +397,9 @@ fn main() -> ExitCode {
             offline,
         } => return scan_cmd(&paths, mode, json, offline),
         Command::Report { action } => return report_cmd(action),
+        Command::Config { action } => return config_cmd(action),
         Command::Engines { .. } => "engines",
         Command::Update { .. } => "update",
-        Command::Config { .. } => "config",
     };
     eprintln!("vetto: `{name}` is not implemented yet");
     ExitCode::from(exit_code::ERROR)

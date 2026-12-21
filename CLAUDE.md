@@ -35,7 +35,8 @@ cargo run -p vetto-cli -- scan <path> --json
 $env:VETTO_CLAMAV_DIR = "C:\path\to\clamav"   # folder with clamscan.exe (default: <exe dir>\clamav); also enables tests/clamav_real.rs
 $env:VETTO_CLAMAV_DB = "C:\path\to\db"         # default: %LOCALAPPDATA%\Vetto\clamav\db
 $env:VETTO_REPORTS_DIR = "C:\path\to\reports" # default: %LOCALAPPDATA%\Vetto\reports
-$env:VT_API_KEY = "..."                         # VirusTotal key until keyring lands; never logged
+$env:VT_API_KEY = "..."                         # overrides the key stored by `vetto config set-key`; never logged
+$env:VETTO_KEYRING_TEST = "1"                   # lets one test write and remove a test entry in Credential Manager
 ```
 
 UI and app commands will be added with the UI (after the mockup is approved).
