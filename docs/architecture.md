@@ -92,7 +92,7 @@ Static analysis (file type by content, PE parsing with `goblin`, Authenticode vi
 
 ### D10. Platform layer
 
-**Decision:** everything Windows-specific goes through `vetto_core::platform::Platform`: Defender adapter, Authenticode check, Job Objects, credential storage, app-data folders, long-path handling. v1 ships only `WindowsPlatform`; a `LinuxPlatform` can be added without touching rules or engines.
+**Decision:** everything Windows-specific goes through `vetto_core::platform::Platform`: Defender adapter, Authenticode check, credential storage, app-data folders, long-path handling. v1 ships only `WindowsPlatform`; a `LinuxPlatform` can be added without touching rules or engines.
 
 ### D11. Installer, channels and updates
 
