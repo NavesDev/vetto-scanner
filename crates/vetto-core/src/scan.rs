@@ -1,0 +1,513 @@
+//! D1/D7: one scan from start to report. Inventory, then ClamAV and Defender
+//! on the local files while the VirusTotal queue runs on its own thread, then
+//! one verdict per file and the report. The first system error stops every
+//! stage (through the shared stop flag) and the report says `error`.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use sha2::{Digest, Sha256};
+
+use crate::clock::{Clock, rfc3339};
+use crate::engines::clamav::{self, ClamavConfig};
+use crate::engines::defender::{self, DefenderConfig};
+use crate::engines::virustotal::client::VtApi;
+use crate::engines::virustotal::{self, Lookup, VtRun};
+use crate::engines::{EngineOutput, FileOutcome};
+use crate::error::{EngineId, Interrupt, SystemError, SystemErrorCode};
+use crate::inventory::{self, InventoryConfig, UniqueFile};
+use crate::report::{
+    EngineReport, EngineStatus, Engines, Finding, Gap, Mode, Outcome, ReportParts, ScanReport,
+    Signature, Summary, VirusTotalReport,
+};
+use crate::verdict::evaluate::{Evidence, VtEvidence, evaluate};
+use crate::verdict::{Verdict, combine};
+
+/// Why VirusTotal is not used in a scan without a client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VtUnused {
+    NotConfigured,
+    Offline,
+}
+
+pub struct ScanConfig {
+    pub clamav: ClamavConfig,
+    pub defender: DefenderConfig,
+    pub inventory: InventoryConfig,
+    /// `None` = auto: one folder → composite, files → simple.
+    pub mode: Option<Mode>,
+    pub vt_unused: VtUnused,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    Inventory,
+    Clamav { files: usize },
+    Defender { files: usize },
+    VirusTotal { hashes: usize },
+    Verdict,
+}
+
+pub struct Services<'a> {
+    pub virustotal: Option<&'a (dyn VtApi + Sync)>,
+    pub clock: &'a (dyn Clock + Sync),
+    pub progress: &'a (dyn Fn(Stage) + Sync),
+}
+
+fn auto_mode(inputs: &[PathBuf]) -> Mode {
+    if inputs.len() == 1 && inputs[0].is_dir() {
+        Mode::Composite
+    } else {
+        Mode::Simple
+    }
+}
+
+fn scan_id(started: i64, inputs: &[PathBuf]) -> String {
+    let mut h = Sha256::new();
+    h.update(started.to_le_bytes());
+    h.update(std::process::id().to_le_bytes());
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    h.update(nanos.to_le_bytes());
+    for p in inputs {
+        h.update(p.as_os_str().as_encoded_bytes());
+    }
+    h.finalize()
+        .iter()
+        .take(6)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn engine(status: EngineStatus) -> EngineReport {
+    EngineReport {
+        status,
+        version: None,
+        database_date: None,
+    }
+}
+
+fn status_of(out: &EngineOutput) -> EngineStatus {
+    if out
+        .results
+        .values()
+        .any(|o| matches!(o, FileOutcome::Gap { .. }))
+    {
+        EngineStatus::Partial
+    } else {
+        EngineStatus::Completed
+    }
+}
+
+/// Which files VirusTotal looks up: all of them in simple mode, executables and
+/// scripts in composite mode (specification §2).
+fn wants_vt(mode: Mode, f: &UniqueFile) -> bool {
+    match mode {
+        Mode::Simple => true,
+        Mode::Composite => {
+            f.kind.is_executable() || matches!(f.kind, inventory::file_type::FileKind::Script(_))
+        }
+    }
+}
+
+struct Failure(Mutex<Option<SystemError>>);
+
+impl Failure {
+    /// Keeps the first system error and stops every stage.
+    fn record(&self, i: Interrupt, stop: &AtomicBool) {
+        if let Interrupt::Failed(e) = i
+            && let Ok(mut slot) = self.0.lock()
+        {
+            slot.get_or_insert(e);
+        }
+        stop.store(true, Ordering::Relaxed);
+    }
+
+    fn take(&self) -> Option<SystemError> {
+        self.0.lock().ok().and_then(|mut s| s.take())
+    }
+}
+
+/// Runs a scan. `stop` is the cancel flag (Ctrl+C, the UI's Cancel); the scan
+/// also sets it on a system error so other stages stop.
+pub fn run(
+    inputs: &[PathBuf],
+    cfg: &ScanConfig,
+    svc: &Services<'_>,
+    stop: &AtomicBool,
+) -> ScanReport {
+    let started = svc.clock.unix_now();
+    let mode = cfg.mode.unwrap_or_else(|| auto_mode(inputs));
+    let mut parts = ReportParts {
+        id: scan_id(started, inputs),
+        started_at: rfc3339(started),
+        finished_at: String::new(),
+        mode,
+        input: inputs
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect(),
+        engines: Engines {
+            clamav: engine(EngineStatus::Cancelled),
+            defender: engine(EngineStatus::Cancelled),
+            virustotal: VirusTotalReport {
+                status: match (svc.virustotal, cfg.vt_unused) {
+                    (Some(_), _) => EngineStatus::Cancelled,
+                    (None, VtUnused::NotConfigured) => EngineStatus::NotConfigured,
+                    (None, VtUnused::Offline) => EngineStatus::Offline,
+                },
+                lookups: 0,
+                quota: None,
+                attempts: Vec::new(),
+            },
+        },
+        summary: Summary::default(),
+        findings: Vec::new(),
+        gaps: Vec::new(),
+    };
+    let outcome = scan_into(inputs, cfg, svc, stop, mode, &mut parts);
+    parts.finished_at = rfc3339(svc.clock.unix_now());
+    ScanReport::build(parts, outcome)
+}
+
+fn scan_into(
+    inputs: &[PathBuf],
+    cfg: &ScanConfig,
+    svc: &Services<'_>,
+    stop: &AtomicBool,
+    mode: Mode,
+    parts: &mut ReportParts,
+) -> Outcome {
+    (svc.progress)(Stage::Inventory);
+    let inv = match inventory::build(inputs, &cfg.inventory, stop) {
+        Ok(inv) => inv,
+        Err(Interrupt::Cancelled) => return Outcome::Cancelled,
+        Err(Interrupt::Failed(e)) => return Outcome::Error(e),
+    };
+    parts.summary.files = inv.total_files;
+    parts.summary.unique_files = inv.files.len() as u64;
+    parts.gaps.clone_from(&inv.gaps);
+
+    let main_paths: Vec<PathBuf> = inv.files.iter().map(|f| f.paths[0].clone()).collect();
+    let vt_hashes: Vec<String> = inv
+        .files
+        .iter()
+        .filter(|f| wants_vt(mode, f))
+        .map(|f| f.sha256.clone())
+        .collect();
+    let failure = Failure(Mutex::new(None));
+
+    let (clam, def, vt) = std::thread::scope(|s| {
+        let vt_thread = svc.virustotal.map(|api| {
+            let failure = &failure;
+            let hashes = &vt_hashes;
+            s.spawn(move || {
+                (svc.progress)(Stage::VirusTotal {
+                    hashes: hashes.len(),
+                });
+                let (run, r) = virustotal::lookup_all(api, svc.clock, hashes, stop);
+                let ok = r.is_ok();
+                if let Err(i) = r {
+                    failure.record(i, stop);
+                }
+                (run, ok)
+            })
+        });
+
+        (svc.progress)(Stage::Clamav {
+            files: main_paths.len(),
+        });
+        let clam = clamav::scan(&cfg.clamav, &main_paths, stop)
+            .map_err(|i| failure.record(i, stop))
+            .ok();
+        let def = if clam.is_some() {
+            (svc.progress)(Stage::Defender {
+                files: main_paths.len(),
+            });
+            defender::scan(&cfg.defender, &main_paths, stop)
+                .map_err(|i| failure.record(i, stop))
+                .ok()
+        } else {
+            None
+        };
+        let vt: Option<(VtRun, bool)> = vt_thread.and_then(|t| t.join().ok());
+        (clam, def, vt)
+    });
+
+    // Engine statuses, also when the scan stops.
+    let err_engine = failure
+        .0
+        .lock()
+        .ok()
+        .and_then(|s| s.as_ref().and_then(|e| e.engine));
+    let failed_or_cancelled = |id: EngineId| {
+        if err_engine == Some(id) {
+            EngineStatus::Failed
+        } else {
+            EngineStatus::Cancelled
+        }
+    };
+    parts.engines.clamav = engine(
+        clam.as_ref()
+            .map_or_else(|| failed_or_cancelled(EngineId::Clamav), status_of),
+    );
+    parts.engines.defender = engine(
+        def.as_ref()
+            .map_or_else(|| failed_or_cancelled(EngineId::Defender), status_of),
+    );
+    let vt_results = vt.map(|(run, ok)| {
+        let r = &mut parts.engines.virustotal;
+        r.lookups = run.lookups;
+        r.quota = run.quota;
+        r.attempts.clone_from(&run.attempts);
+        r.status = match (ok, run.quota_exhausted) {
+            (true, true) => EngineStatus::QuotaExhausted,
+            (true, false) => EngineStatus::Completed,
+            (false, _) => failed_or_cancelled(EngineId::Virustotal),
+        };
+        run.results
+    });
+
+    if let Some(e) = failure.take() {
+        return Outcome::Error(e);
+    }
+    let (Some(clam), Some(def)) = (clam, def) else {
+        return Outcome::Cancelled;
+    };
+    if stop.load(Ordering::Relaxed) {
+        return Outcome::Cancelled;
+    }
+
+    (svc.progress)(Stage::Verdict);
+    let scanned_at = rfc3339(svc.clock.unix_now());
+    let mut verdicts = Vec::new();
+    for f in &inv.files {
+        let main = &f.paths[0];
+        let (Some(c), Some(d)) = (clam.results.get(main), def.results.get(main)) else {
+            return Outcome::Error(
+                SystemError::new(
+                    SystemErrorCode::Internal,
+                    "an engine returned no result for a file",
+                )
+                .with_path(main.to_string_lossy()),
+            );
+        };
+        let vt_lookup: Option<&Lookup> = vt_results.as_ref().and_then(|r| r.get(&f.sha256));
+        let vt_ev = match (svc.virustotal, wants_vt(mode, f), vt_lookup) {
+            (None, _, _) | (Some(_), false, _) => VtEvidence::NotUsed,
+            (Some(_), true, Some(l)) => VtEvidence::Lookup(l),
+            (Some(_), true, None) => {
+                return Outcome::Error(
+                    SystemError::new(
+                        SystemErrorCode::Internal,
+                        "VirusTotal returned no result for a file",
+                    )
+                    .with_path(main.to_string_lossy()),
+                );
+            }
+        };
+        let fv = evaluate(&Evidence {
+            clamav: c,
+            defender: d,
+            virustotal: vt_ev,
+            static_signals: &f.signals,
+            // Authenticode is not checked yet (D10): unknown, never "valid".
+            signature: Signature::Unknown,
+            scanned_at: &scanned_at,
+        });
+        let path = display(main);
+        for g in &fv.gaps {
+            let mut gap = Gap::new(path.clone(), g.reason);
+            gap.engine = Some(g.engine);
+            gap.detail = Some(g.detail.clone());
+            parts.gaps.push(gap);
+        }
+        if fv.gaps.is_empty() {
+            parts.summary.scanned += 1;
+        } else {
+            parts.summary.not_scanned += 1;
+        }
+        verdicts.push(fv.verdict);
+        parts.findings.push(Finding {
+            path,
+            other_paths: f.paths[1..].iter().map(|p| display(p)).collect(),
+            sha256: f.sha256.clone(),
+            size: Some(f.size),
+            real_type: Some(f.kind.tag().to_owned()),
+            verdict: fv.verdict,
+            signature: Signature::Unknown,
+            signer: None,
+            observations: fv.observations,
+            reasons: fv.reasons,
+        });
+    }
+    // Most serious first, then by path.
+    parts
+        .findings
+        .sort_by(|a, b| b.verdict.cmp(&a.verdict).then_with(|| a.path.cmp(&b.path)));
+    let verdict: Verdict = combine(verdicts, !parts.gaps.is_empty());
+    Outcome::Completed(verdict)
+}
+
+/// Paths in the report: without the `\\?\` prefix.
+fn display(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    s.strip_prefix(r"\\?\UNC\")
+        .map(|r| format!(r"\\{r}"))
+        .or_else(|| s.strip_prefix(r"\\?\").map(str::to_owned))
+        .unwrap_or_else(|| s.into_owned())
+}
+
+/// Writes the report atomically to `<dir>\<timestamp>-<id>.json` (D9).
+pub fn write_report(report: &ScanReport, dir: &Path) -> Result<PathBuf, SystemError> {
+    let fail = |what: &str, e: std::io::Error| {
+        SystemError::new(
+            SystemErrorCode::ReportWriteFailed,
+            format!("{what}: {}", e.kind()),
+        )
+        .with_path(dir.to_string_lossy())
+    };
+    std::fs::create_dir_all(dir).map_err(|e| fail("cannot create the reports folder", e))?;
+    let stamp: String = report
+        .started_at
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect();
+    let path = dir.join(format!("{stamp}-{}.json", report.id));
+    let tmp = path.with_extension("json.tmp");
+    let json = serde_json::to_vec_pretty(report).map_err(|e| {
+        SystemError::new(
+            SystemErrorCode::ReportWriteFailed,
+            format!("cannot serialize the report: {e}"),
+        )
+    })?;
+    std::fs::write(&tmp, json).map_err(|e| fail("cannot write the report", e))?;
+    std::fs::rename(&tmp, &path).map_err(|e| fail("cannot finish writing the report", e))?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clock::SystemClock;
+    use crate::report::ScanStatus;
+    use std::time::Duration;
+
+    fn cfg(clamscan: PathBuf, db: PathBuf, mpcmdrun: PathBuf) -> ScanConfig {
+        ScanConfig {
+            clamav: ClamavConfig::new(clamscan, db),
+            defender: DefenderConfig {
+                mpcmdrun,
+                timeout: Duration::from_secs(5),
+            },
+            inventory: InventoryConfig::default(),
+            mode: None,
+            vt_unused: VtUnused::Offline,
+        }
+    }
+
+    fn svc() -> Services<'static> {
+        Services {
+            virustotal: None,
+            clock: &SystemClock,
+            progress: &|_| {},
+        }
+    }
+
+    #[test]
+    fn missing_engine_stops_with_an_error_report() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), b"a").unwrap();
+        let db = dir.path().join("db");
+        std::fs::create_dir_all(&db).unwrap();
+        let c = cfg(
+            dir.path().join("no-clamscan.exe"),
+            db,
+            dir.path().join("no-mp.exe"),
+        );
+        let r = run(
+            &[dir.path().to_path_buf()],
+            &c,
+            &svc(),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(r.status, ScanStatus::Error);
+        assert_eq!(r.verdict, None);
+        assert_eq!(r.engines.clamav.status, EngineStatus::Failed);
+        assert_eq!(r.engines.virustotal.status, EngineStatus::Offline);
+        assert_eq!(r.exit_code(), 2);
+        assert_eq!(r.mode, Mode::Composite);
+    }
+
+    #[test]
+    fn cancelled_before_start() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), b"a").unwrap();
+        let c = cfg(
+            dir.path().join("x.exe"),
+            dir.path().to_path_buf(),
+            dir.path().join("y.exe"),
+        );
+        let r = run(
+            &[dir.path().join("a.txt")],
+            &c,
+            &svc(),
+            &AtomicBool::new(true),
+        );
+        assert_eq!(r.status, ScanStatus::Cancelled);
+        assert_eq!(r.exit_code(), 130);
+        assert_eq!(r.mode, Mode::Simple);
+    }
+
+    #[test]
+    fn report_is_written_atomically_and_valid() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), b"a").unwrap();
+        let c = cfg(
+            dir.path().join("x.exe"),
+            dir.path().to_path_buf(),
+            dir.path().join("y.exe"),
+        );
+        let r = run(
+            &[dir.path().join("a.txt")],
+            &c,
+            &svc(),
+            &AtomicBool::new(false),
+        );
+        let out = dir.path().join("reports");
+        let p = write_report(&r, &out).unwrap();
+        assert!(
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .ends_with(&format!("-{}.json", r.id))
+        );
+        let names: Vec<_> = std::fs::read_dir(&out)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names.len(), 1, "no temp file left: {names:?}");
+        let back: ScanReport = serde_json::from_slice(&std::fs::read(&p).unwrap()).unwrap();
+        assert_eq!(back, r);
+        crate::schema_tests::assert_valid(&r);
+    }
+
+    #[test]
+    fn display_drops_verbatim_prefix() {
+        assert_eq!(display(Path::new(r"\\?\C:\a\b")), r"C:\a\b");
+        assert_eq!(display(Path::new(r"\\?\UNC\srv\share\x")), r"\\srv\share\x");
+        assert_eq!(display(Path::new(r"C:\a")), r"C:\a");
+    }
+
+    #[test]
+    fn ids_match_the_schema_pattern() {
+        let id = scan_id(1, &[PathBuf::from("x")]);
+        assert_eq!(id.len(), 12);
+        assert!(
+            id.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        );
+    }
+}

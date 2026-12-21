@@ -1,0 +1,236 @@
+//! Human-readable output. Renders the core's report; decides nothing.
+
+use vetto_core::report::{
+    EngineStatus, Finding, Observation, Reason, ReasonCategory, ReasonSource, ScanReport,
+    ScanStatus,
+};
+use vetto_core::verdict::Verdict;
+
+/// File names are untrusted: control and bidi characters are shown escaped so
+/// they cannot move the cursor, hide text or reorder a line.
+pub fn esc(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            let bidi = matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+            if c.is_control() || bidi { format!("\\u{{{:04x}}}", c as u32) } else { c.to_string() }
+        })
+        .collect()
+}
+
+fn verdict_text(v: Verdict) -> &'static str {
+    match v {
+        Verdict::NothingFound => "Nothing found",
+        Verdict::Suspicious => "Suspicious",
+        Verdict::Dangerous => "Dangerous",
+        Verdict::Inconclusive => "Inconclusive",
+    }
+}
+
+fn verdict_note(v: Verdict) -> &'static str {
+    match v {
+        Verdict::NothingFound => {
+            "No engine reported anything. This is not a guarantee that the files are harmless."
+        }
+        Verdict::Suspicious => {
+            "Alerts without evidence of specific malware, or code that cannot be read."
+        }
+        Verdict::Dangerous => {
+            "Specific malware detected, or broad agreement between independent engines."
+        }
+        Verdict::Inconclusive => "Some files could not be fully checked. See the gaps below.",
+    }
+}
+
+fn source(s: ReasonSource) -> &'static str {
+    match s {
+        ReasonSource::Clamav => "ClamAV",
+        ReasonSource::Defender => "Defender",
+        ReasonSource::Virustotal => "VirusTotal",
+        ReasonSource::Static => "Static",
+    }
+}
+
+fn category(c: ReasonCategory) -> &'static str {
+    match c {
+        ReasonCategory::SpecificMalware => "specific malware",
+        ReasonCategory::CrackTool => "crack tool",
+        ReasonCategory::Pua => "potentially unwanted",
+        ReasonCategory::Packer => "packer",
+        ReasonCategory::Generic => "generic detection",
+        ReasonCategory::TypeMismatch => "type differs from extension",
+        ReasonCategory::DoubleExtension => "double extension",
+        ReasonCategory::HiddenExecutable => "hidden executable",
+        ReasonCategory::Protector => "protected code",
+        ReasonCategory::SignatureBroken => "broken signature",
+        ReasonCategory::SystemDllOutOfPlace => "system DLL name out of place",
+        ReasonCategory::SteamEmulator => "Steam emulator DLL",
+        ReasonCategory::Unsigned => "unsigned",
+        ReasonCategory::SignedKnownPublisher => "signed by a known publisher",
+        ReasonCategory::SandboxMalicious => "sandbox verdict malicious",
+        ReasonCategory::RemovedByDefender => "removed during the scan",
+    }
+}
+
+fn reason_line(r: &Reason) -> String {
+    let mut s = format!("{}: {}", source(r.source), category(r.category));
+    if let (Some(d), Some(t)) = (r.detected, r.total) {
+        s.push_str(&format!(", {d} of {t}"));
+    }
+    if let Some(g) = r.independent_groups {
+        s.push_str(&format!(" ({g} independent groups)"));
+    }
+    if let Some(l) = &r.label {
+        s.push_str(&format!(", label {}", esc(l)));
+    }
+    if let Some(d) = &r.detail {
+        s.push_str(&format!(" — {}", esc(d)));
+    }
+    if r.source == ReasonSource::Virustotal {
+        s.push_str(&format!(" [analysed {}]", r.analyzed_at));
+    }
+    s
+}
+
+fn observation(o: Observation) -> &'static str {
+    match o {
+        Observation::ProbableFalsePositive => {
+            "probable false positive (the alert stays: verdict unchanged)"
+        }
+        Observation::CrackBehaviour => "behaves like a crack; malware cannot be ruled out",
+        Observation::OldAnalysis => "VirusTotal analysis is old",
+    }
+}
+
+fn status(s: EngineStatus) -> &'static str {
+    match s {
+        EngineStatus::Completed => "completed",
+        EngineStatus::Partial => "partial",
+        EngineStatus::NotConfigured => "not configured",
+        EngineStatus::Offline => "offline",
+        EngineStatus::QuotaExhausted => "quota exhausted",
+        EngineStatus::Failed => "failed",
+        EngineStatus::Cancelled => "cancelled",
+    }
+}
+
+fn finding(f: &Finding, out: &mut String) {
+    out.push_str(&format!(
+        "  [{}] {}\n",
+        verdict_text(f.verdict).to_lowercase(),
+        esc(&f.path)
+    ));
+    for p in &f.other_paths {
+        out.push_str(&format!("      same file: {}\n", esc(p)));
+    }
+    for r in &f.reasons {
+        out.push_str(&format!("      - {}\n", reason_line(r)));
+    }
+    for o in &f.observations {
+        out.push_str(&format!("      · {}\n", observation(*o)));
+    }
+}
+
+pub fn human(r: &ScanReport) -> String {
+    let mut out = String::new();
+    match (r.status, r.verdict, &r.error) {
+        (ScanStatus::Completed, Some(v), _) => {
+            out.push_str(&format!(
+                "Verdict: {}\n  {}\n\n",
+                verdict_text(v),
+                verdict_note(v)
+            ));
+        }
+        (ScanStatus::Error, _, Some(e)) => {
+            out.push_str(&format!(
+                "Error: {} ({:?}). The scan stopped; there is no verdict.\n",
+                esc(&e.message),
+                e.code
+            ));
+            if let Some(p) = &e.path {
+                out.push_str(&format!("  File: {}\n", esc(p)));
+            }
+            out.push('\n');
+        }
+        (ScanStatus::Cancelled, _, _) => out.push_str("Cancelled. There is no verdict.\n\n"),
+        _ => out.push_str("Error: incomplete report.\n\n"),
+    }
+    let flagged: Vec<&Finding> = r
+        .findings
+        .iter()
+        .filter(|f| f.verdict != Verdict::NothingFound)
+        .collect();
+    if !flagged.is_empty() {
+        out.push_str(&format!("Findings ({}):\n", flagged.len()));
+        for f in flagged {
+            finding(f, &mut out);
+        }
+        out.push('\n');
+    }
+    if !r.gaps.is_empty() {
+        out.push_str(&format!("Not fully checked ({}):\n", r.gaps.len()));
+        for g in &r.gaps {
+            let engine = g
+                .engine
+                .map(|e| format!(" by {e:?}").to_lowercase())
+                .unwrap_or_default();
+            let detail = g
+                .detail
+                .as_deref()
+                .map(|d| format!(": {}", esc(d)))
+                .unwrap_or_default();
+            out.push_str(
+                &format!(
+                    "  [{:?}] {} — {:?}{engine}{detail}\n",
+                    g.severity,
+                    esc(&g.path),
+                    g.reason
+                )
+                .to_string(),
+            );
+        }
+        out.push('\n');
+    }
+    let vt = &r.engines.virustotal;
+    out.push_str(&format!(
+        "Files: {} ({} unique). Engines: ClamAV {}, Defender {}, VirusTotal {}",
+        r.summary.files,
+        r.summary.unique_files,
+        status(r.engines.clamav.status),
+        status(r.engines.defender.status),
+        status(vt.status)
+    ));
+    if let Some(q) = &vt.quota {
+        out.push_str(&format!(
+            " (daily quota {}/{})",
+            q.daily_used, q.daily_allowed
+        ));
+    }
+    out.push('\n');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escapes_control_and_bidi() {
+        assert_eq!(esc("a\u{1b}[2Jb"), "a\\u{001b}[2Jb");
+        assert_eq!(esc("invoice\u{202e}fdp.exe"), "invoice\\u{202e}fdp.exe");
+        assert_eq!(esc("ação ü.txt"), "ação ü.txt");
+    }
+
+    #[test]
+    fn never_says_safe() {
+        for v in [
+            Verdict::NothingFound,
+            Verdict::Suspicious,
+            Verdict::Dangerous,
+            Verdict::Inconclusive,
+        ] {
+            let text = format!("{} {}", verdict_text(v), verdict_note(v)).to_lowercase();
+            assert!(!text.contains("safe") || text.contains("unsafe"), "{text}");
+            assert!(!text.contains(" clean"), "{text}");
+        }
+    }
+}

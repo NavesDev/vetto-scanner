@@ -6,6 +6,7 @@ pub mod engines;
 pub mod error;
 pub mod inventory;
 pub mod report;
+pub mod scan;
 pub mod verdict;
 
 #[cfg(test)]
@@ -22,7 +23,7 @@ mod schema_tests {
         jsonschema::validator_for(&schema).unwrap()
     }
 
-    fn assert_valid(report: &ScanReport) {
+    pub(crate) fn assert_valid(report: &ScanReport) {
         let v = validator();
         let value = serde_json::to_value(report).unwrap();
         let errors: Vec<String> = v.iter_errors(&value).map(|e| e.to_string()).collect();

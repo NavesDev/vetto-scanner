@@ -32,7 +32,10 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 cargo run -p vetto-cli -- scan <path> --json
-$env:VETTO_CLAMAV_DIR = "C:\path\to\clamav"   # folder with clamscan.exe: enables tests/clamav_real.rs
+$env:VETTO_CLAMAV_DIR = "C:\path\to\clamav"   # folder with clamscan.exe (default: <exe dir>\clamav); also enables tests/clamav_real.rs
+$env:VETTO_CLAMAV_DB = "C:\path\to\db"         # default: %LOCALAPPDATA%\Vetto\clamav\db
+$env:VETTO_REPORTS_DIR = "C:\path\to\reports" # default: %LOCALAPPDATA%\Vetto\reports
+$env:VT_API_KEY = "..."                         # VirusTotal key until keyring lands; never logged
 ```
 
 UI and app commands will be added with the UI (after the mockup is approved).

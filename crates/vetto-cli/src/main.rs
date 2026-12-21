@@ -1,13 +1,25 @@
 //! `vetto` CLI (D1): parses arguments and renders the core's report. No rules here.
 //!
-//! Commands are defined now so the interface can be reviewed; their behaviour
-//! lands with the core (Phase 3). Until then each one fails loudly with exit 2,
-//! never with a verdict.
+//! `scan` works. The other commands are defined so the interface can be
+//! reviewed; until they land each one fails loudly with exit 2, never with a
+//! verdict.
 
+mod render;
+
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use vetto_core::clock::SystemClock;
+use vetto_core::engines::clamav::ClamavConfig;
+use vetto_core::engines::defender::DefenderConfig;
+use vetto_core::engines::virustotal::client::{ApiKey, PUBLIC_API, VtClient};
+use vetto_core::inventory::InventoryConfig;
+use vetto_core::report::Mode;
+use vetto_core::scan::{self, ScanConfig, Services, Stage, VtUnused};
 use vetto_core::verdict::exit_code;
 
 #[derive(Parser, Debug)]
@@ -108,10 +120,127 @@ enum ConfigAction {
     ClearKey,
 }
 
+static STOP: AtomicBool = AtomicBool::new(false);
+
+fn local_app_data() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map_or_else(|| PathBuf::from("."), PathBuf::from)
+        .join("Vetto")
+}
+
+/// Where things live. Environment variables override the defaults (for tests and portable use).
+fn env_path(var: &str, default: impl FnOnce() -> PathBuf) -> PathBuf {
+    std::env::var_os(var).map_or_else(default, PathBuf::from)
+}
+
+fn scan_cmd(paths: &[PathBuf], mode: ModeArg, json: bool, offline: bool) -> ExitCode {
+    let mut inputs = Vec::new();
+    for p in paths {
+        match std::path::absolute(p) {
+            Ok(a) => inputs.push(a),
+            Err(e) => {
+                eprintln!(
+                    "vetto: cannot resolve {}: {}",
+                    render::esc(&p.to_string_lossy()),
+                    e.kind()
+                );
+                return ExitCode::from(exit_code::ERROR);
+            }
+        }
+    }
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(PathBuf::from))
+        .unwrap_or_default();
+    let clamav_dir = env_path("VETTO_CLAMAV_DIR", || exe_dir.join("clamav"));
+    let clamav_db = env_path("VETTO_CLAMAV_DB", || {
+        local_app_data().join("clamav").join("db")
+    });
+    let reports = env_path("VETTO_REPORTS_DIR", || local_app_data().join("reports"));
+
+    // The key comes only from the environment for now (keyring later, D6). Never printed.
+    let key = if offline {
+        None
+    } else {
+        std::env::var("VT_API_KEY").ok().and_then(ApiKey::new)
+    };
+    let vt_unused = if offline {
+        VtUnused::Offline
+    } else {
+        VtUnused::NotConfigured
+    };
+    let client = key.map(|k| VtClient::new(PUBLIC_API, k, Duration::from_secs(30)));
+
+    let cfg = ScanConfig {
+        clamav: ClamavConfig::new(clamav_dir.join("clamscan.exe"), clamav_db),
+        defender: DefenderConfig::default(),
+        inventory: InventoryConfig::default(),
+        mode: match mode {
+            ModeArg::Auto => None,
+            ModeArg::Simple => Some(Mode::Simple),
+            ModeArg::Composite => Some(Mode::Composite),
+        },
+        vt_unused,
+    };
+    let progress = |s: Stage| {
+        let msg = match s {
+            Stage::Inventory => "Listing files…".to_owned(),
+            Stage::Clamav { files } => format!("ClamAV: checking {files} file(s)…"),
+            Stage::Defender { files } => format!("Defender: checking {files} file(s)…"),
+            Stage::VirusTotal { hashes } => {
+                format!("VirusTotal: looking up {hashes} hash(es), 4 per minute…")
+            }
+            Stage::Verdict => "Deciding verdicts…".to_owned(),
+        };
+        eprintln!("{msg}");
+    };
+    if ctrlc::set_handler(|| STOP.store(true, Ordering::Relaxed)).is_err() {
+        eprintln!("vetto: Ctrl+C will end the process without a report");
+    }
+    let svc = Services {
+        virustotal: client.as_ref().map(|c| c as _),
+        clock: &SystemClock,
+        progress: &progress,
+    };
+    let report = scan::run(&inputs, &cfg, &svc, &STOP);
+
+    let saved = scan::write_report(&report, &reports);
+    if json {
+        match serde_json::to_string_pretty(&report) {
+            Ok(s) => {
+                let mut out = std::io::stdout().lock();
+                if writeln!(out, "{s}").is_err() {
+                    return ExitCode::from(exit_code::ERROR);
+                }
+            }
+            Err(e) => {
+                eprintln!("vetto: cannot serialize the report: {e}");
+                return ExitCode::from(exit_code::ERROR);
+            }
+        }
+    } else {
+        print!("{}", render::human(&report));
+    }
+    match saved {
+        Ok(p) => eprintln!("Report: {}", render::esc(&p.to_string_lossy())),
+        Err(e) => {
+            // D9: the report must exist; without it the scan is an error.
+            eprintln!("vetto: {}", render::esc(&e.message));
+            return ExitCode::from(exit_code::ERROR);
+        }
+    }
+    ExitCode::from(report.exit_code())
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
     let name = match cli.command {
-        Command::Scan { .. } => "scan",
+        Command::Scan {
+            paths,
+            mode,
+            json,
+            offline,
+        } => return scan_cmd(&paths, mode, json, offline),
         Command::Report { .. } => "report",
         Command::Engines { .. } => "engines",
         Command::Update { .. } => "update",
