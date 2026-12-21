@@ -44,6 +44,7 @@ Severity is informative; it never changes the verdict precedence.
 | `vt_network` | No internet, DNS, TLS or timeout after 3 attempts |
 | `vt_invalid_response` | Invalid JSON, missing required field, unknown error code |
 | `report_write_failed` | The report could not be saved (shown to the user; the CLI still exits `2`) |
+| `clamav_update_failed` | `vetto engines update`: FreshClam could not update the ClamAV database (no connection, mirror refused, disk full). Never inside a scan |
 | `internal` | Any unexpected failure, including a panic in a worker |
 
 ## VirusTotal responses

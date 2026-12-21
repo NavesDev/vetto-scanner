@@ -63,6 +63,7 @@ pub enum SystemErrorCode {
     VtNetwork,
     VtInvalidResponse,
     ReportWriteFailed,
+    ClamavUpdateFailed,
     Internal,
 }
 

@@ -130,6 +130,41 @@ fn finding(f: &Finding, out: &mut String) {
     }
 }
 
+/// `vetto engines status`.
+pub fn engines(s: &crate::EnginesStatus) -> String {
+    let mut out = String::new();
+    match &s.clamav.version {
+        Some(v) => out.push_str(&format!("ClamAV: {v} ({})\n", esc(&s.clamav.clamscan))),
+        None => out.push_str(&format!(
+            "ClamAV: not found or not working at {}\n",
+            esc(&s.clamav.clamscan)
+        )),
+    }
+    match (s.clamav.daily_version, &s.clamav.database_built_at) {
+        (Some(v), Some(at)) => out.push_str(&format!("  database: daily {v}, built {at}\n")),
+        _ => out.push_str(&format!(
+            "  database: missing in {}. Run `vetto engines update`.\n",
+            esc(&s.clamav.database)
+        )),
+    }
+    if s.defender.found {
+        out.push_str("Defender: available\n");
+    } else {
+        out.push_str(&format!(
+            "Defender: MpCmdRun.exe not found at {}\n",
+            esc(&s.defender.mpcmdrun)
+        ));
+    }
+    out.push_str(match s.virustotal.key_source {
+        Some(crate::KeySource::Environment) => "VirusTotal: key from VT_API_KEY\n",
+        Some(crate::KeySource::CredentialManager) => {
+            "VirusTotal: key in Windows Credential Manager\n"
+        }
+        None => "VirusTotal: not configured (run `vetto config set-key`)\n",
+    });
+    out
+}
+
 /// One line of `vetto report list`.
 pub fn list_line(r: &ScanReport) -> String {
     let outcome = match (r.status, r.verdict) {

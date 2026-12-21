@@ -296,8 +296,80 @@ pub fn scan(
     Ok(all)
 }
 
+/// What the `daily` database says about itself (its 512-byte CVD header).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DatabaseInfo {
+    pub daily_version: u32,
+    /// RFC 3339, UTC: when ClamAV built this `daily` database.
+    pub built_at: String,
+}
+
+/// `ClamAV-VDB:<time>:<version>:<sigs>:<flevel>:<md5>:<dsig>:<builder>:<unix time>`.
+pub fn parse_cvd_header(head: &[u8]) -> Option<DatabaseInfo> {
+    let text = std::str::from_utf8(head).ok()?;
+    let fields: Vec<&str> = text.trim_end_matches(['\0', ' ']).split(':').collect();
+    if fields.first() != Some(&"ClamAV-VDB") || fields.len() < 9 {
+        return None;
+    }
+    let daily_version = fields[2].parse().ok()?;
+    let stime: i64 = fields[8].trim().parse().ok()?;
+    Some(DatabaseInfo {
+        daily_version,
+        built_at: crate::clock::rfc3339(stime),
+    })
+}
+
+/// Reads `daily.cvd` or `daily.cld` in the database folder. `None` when neither
+/// exists or the header is not a CVD header (a test database, for example).
+pub fn database_info(database: &Path) -> Option<DatabaseInfo> {
+    use std::io::Read;
+    for name in ["daily.cld", "daily.cvd"] {
+        let mut head = [0u8; 512];
+        if let Ok(mut f) = std::fs::File::open(database.join(name))
+            && f.read_exact(&mut head).is_ok()
+        {
+            return parse_cvd_header(&head);
+        }
+    }
+    None
+}
+
+/// `clamscan --version` → `1.5.5`.
+pub fn version(cfg: &ClamavConfig, cancel: &AtomicBool) -> Result<String, Interrupt> {
+    let out = process::run(
+        EngineId::Clamav,
+        &cfg.clamscan,
+        &["--version".into()],
+        Duration::from_secs(60),
+        cancel,
+    )?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let v = text
+        .trim()
+        .strip_prefix("ClamAV ")
+        .map(|r| r.split('/').next().unwrap_or(r).trim().to_owned());
+    match (out.code, v) {
+        (Some(0), Some(v)) if !v.is_empty() => Ok(v),
+        _ => Err(unexpected("clamscan --version gave no version").into()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reads_the_cvd_header() {
+        // Real header of daily.cvd downloaded on 2026-12-21 (signature shortened).
+        let mut head = b"ClamAV-VDB:21 Dec 2026 06-25 +0000:28218:355843:90:0fb1ae5b5f63bb8c771a4bf2fcced5de:7YMeHiJ9GYrX:svc.clamav-publisher:1797834347".to_vec();
+        head.resize(512, b' ');
+        let info = parse_cvd_header(&head).unwrap();
+        assert_eq!(info.daily_version, 28218);
+        assert_eq!(info.built_at, "2026-12-21T06:25:47Z");
+        assert_eq!(
+            parse_cvd_header(b"00000000000000000000000000000000:1:N"),
+            None
+        );
+    }
+
     use super::*;
 
     fn p(s: &str) -> PathBuf {

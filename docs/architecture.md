@@ -190,7 +190,7 @@ nghttp2.dll  libbz2.dll  json-c.dll  pthreadVC3.dll  msvcp140*.dll  vcruntime140
 certs\  COPYING\  COPYING.txt
 ```
 
-**Database.** FreshClam with Vetto's own config (`DatabaseDirectory`, `DatabaseMirror database.clamav.net`) downloaded `main.cvd` 84.9 MB, `daily.cvd` 22.4 MB and `bytecode.cvd` 0.3 MB (~108 MB) in 20 s. It is downloaded on first run, not shipped in the installer.
+**Database.** FreshClam with Vetto's own config (`DatabaseDirectory`, `DatabaseMirror database.clamav.net`) downloaded `main.cvd` 84.9 MB, `daily.cvd` 22.4 MB and `bytecode.cvd` 0.3 MB (~108 MB) in 20 s. It is downloaded on first run, not shipped in the installer. `vetto engines update` writes that config next to the database folder (paths quoted, so spaces and accents work) and runs FreshClam; the database date in reports comes from the `daily` CVD header (its Unix build time), not from `clamscan --version`, whose date is local time without a zone.
 
 **Not Authenticode-signed.** `clamscan.exe` and the DLLs carry no Windows signature, so Smart App Control can block them like an unsigned Vetto. Integrity at build time comes from the release's SHA-256 (and its `.sig`).
 

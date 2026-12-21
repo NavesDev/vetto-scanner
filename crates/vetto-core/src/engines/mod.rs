@@ -4,6 +4,7 @@
 
 pub mod clamav;
 pub mod defender;
+pub mod freshclam;
 pub mod process;
 pub mod virustotal;
 

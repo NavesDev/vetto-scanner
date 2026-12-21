@@ -51,7 +51,7 @@
           "additionalProperties": false,
           "required": ["code", "message"],
           "properties": {
-            "code": { "enum": ["engine_missing", "engine_crashed", "engine_timeout", "engine_unexpected_output", "clamav_database_invalid", "defender_unavailable", "io_failure", "vt_auth", "vt_client", "vt_server", "vt_network", "vt_invalid_response", "report_write_failed", "internal"] },
+            "code": { "enum": ["engine_missing", "engine_crashed", "engine_timeout", "engine_unexpected_output", "clamav_database_invalid", "defender_unavailable", "io_failure", "vt_auth", "vt_client", "vt_server", "vt_network", "vt_invalid_response", "report_write_failed", "clamav_update_failed", "internal"] },
             "message": { "type": "string" },
             "engine": { "enum": ["clamav", "defender", "virustotal", null] },
             "path": { "type": ["string", "null"] }

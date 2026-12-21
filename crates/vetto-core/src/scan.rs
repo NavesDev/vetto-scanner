@@ -242,7 +242,8 @@ fn scan_into(
         (svc.progress)(Stage::Clamav {
             files: main_paths.len(),
         });
-        let clam = clamav::scan(&cfg.clamav, &main_paths, stop)
+        let clam = clamav::version(&cfg.clamav, stop)
+            .and_then(|v| clamav::scan(&cfg.clamav, &main_paths, stop).map(|o| (o, v)))
             .map_err(|i| failure.record(i, stop))
             .ok();
         let def = if clam.is_some() {
@@ -272,10 +273,15 @@ fn scan_into(
             EngineStatus::Cancelled
         }
     };
-    parts.engines.clamav = engine(
-        clam.as_ref()
-            .map_or_else(|| failed_or_cancelled(EngineId::Clamav), status_of),
-    );
+    parts.engines.clamav = match &clam {
+        Some((out, version)) => EngineReport {
+            status: status_of(out),
+            version: Some(version.clone()),
+            database_date: clamav::database_info(&cfg.clamav.database).map(|d| d.built_at),
+        },
+        None => engine(failed_or_cancelled(EngineId::Clamav)),
+    };
+    let clam = clam.map(|(out, _)| out);
     parts.engines.defender = engine(
         def.as_ref()
             .map_or_else(|| failed_or_cancelled(EngineId::Defender), status_of),
