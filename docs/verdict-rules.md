@@ -79,7 +79,7 @@ It appears only when the `FP_*` rule above holds. The verdict stays **suspicious
 | Signal | Effect |
 |---|---|
 | Real type differs from extension, executable hidden as data, double extension (`.pdf.exe`) | suspicious |
-| Protector or obfuscator detected (VMProtect, Themida) | suspicious ("code that cannot be read", decided) |
+| Protector detected by PE section name (VMProtect `.vmp*`, Themida `.themida`, WinLicense `.winlice`, Enigma `.enigma*`) | suspicious ("code that cannot be read", decided). Plain packers such as UPX are not protectors |
 | Broken signature, or file altered after signing | suspicious |
 | Windows system DLL name (`winmm.dll`, `version.dll`, `dinput8.dll`, …) outside `System32`/`SysWOW64` | reason (raises suspicion); suspicious when combined with unsigned or invalid signature (**proposal, confirm**) |
 | Steam emulator DLL (`steam_api*.dll` not signed by Valve) | reason only |
@@ -106,6 +106,7 @@ Only `OnlineFix64.dll` has a recorded-shape fixture (synthetic, see the file); t
 
 ## Interpretations in the code (confirm)
 
+- **Real Steam DLL.** A `steam_api*.dll` validly signed by a signer whose name starts with "Valve" is the real one: no Steam emulator reason.
 - **Steam emulator signature.** For a `steam_api*.dll` the "not signed by Valve" state is the Steam emulator reason itself, so an invalid signature there does not add the "broken signature" rule. Everywhere else a broken signature is suspicious.
 - **Probable false positive** needs at least one VirusTotal group: a local PUA detection with 0 VirusTotal detections stays plain suspicious. "Strong local signal" means a `specific_malware` local detection, a name trick, a protector or a broken signature.
 - **Removed during the scan** counts whichever local engine noticed it (ClamAV or Defender), since Vetto cannot tell who removed the file.

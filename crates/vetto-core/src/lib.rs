@@ -5,6 +5,7 @@ pub mod clock;
 pub mod engines;
 pub mod error;
 pub mod inventory;
+pub mod platform;
 pub mod report;
 pub mod scan;
 pub mod verdict;

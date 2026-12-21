@@ -157,6 +157,49 @@ fn pe_info(head: &[u8]) -> Option<(ExeFormat, bool)> {
     Some((format, characteristics & IMAGE_FILE_DLL != 0))
 }
 
+/// Section names written only by protectors (D5: "code that cannot be read").
+const PROTECTOR_SECTIONS: &[(&str, &str)] = &[
+    (".vmp0", "VMProtect"),
+    (".vmp1", "VMProtect"),
+    (".vmp2", "VMProtect"),
+    (".themida", "Themida"),
+    (".winlice", "WinLicense"),
+    (".enigma1", "Enigma Protector"),
+    (".enigma2", "Enigma Protector"),
+];
+
+/// PE section names, as far as the section table fits in `head`.
+pub fn pe_sections(head: &[u8]) -> Vec<String> {
+    let mut names = Vec::new();
+    let Some(pe) = u32_at(head, 0x3C).and_then(|v| usize::try_from(v).ok()) else {
+        return names;
+    };
+    if head.get(pe..pe.saturating_add(4)) != Some(b"PE\0\0".as_slice()) {
+        return names;
+    }
+    let (Some(count), Some(opt)) = (u16_at(head, pe + 6), u16_at(head, pe + 20)) else {
+        return names;
+    };
+    let table = pe + 24 + usize::from(opt);
+    for i in 0..usize::from(count.min(96)) {
+        let Some(raw) = head.get(table + 40 * i..table + 40 * i + 8) else {
+            break;
+        };
+        let end = raw.iter().position(|b| *b == 0).unwrap_or(8);
+        names.push(String::from_utf8_lossy(&raw[..end]).into_owned());
+    }
+    names
+}
+
+/// The protector that wrote this executable, if its sections say so.
+pub fn protector(head: &[u8]) -> Option<&'static str> {
+    let names = pe_sections(head);
+    PROTECTOR_SECTIONS
+        .iter()
+        .find(|(s, _)| names.iter().any(|n| n.eq_ignore_ascii_case(s)))
+        .map(|(_, p)| *p)
+}
+
 /// Detects the real type from the first bytes. The name is used only for
 /// scripts, which are plain text and have no magic number.
 pub fn detect(head: &[u8], file_name: &str) -> FileKind {
@@ -238,6 +281,44 @@ pub(crate) mod tests {
         let magic: u16 = if bits64 { 0x20b } else { 0x10b };
         b[0x80 + 24..0x80 + 26].copy_from_slice(&magic.to_le_bytes());
         b
+    }
+
+    fn with_sections(names: &[&str]) -> Vec<u8> {
+        let mut b = fake_pe(true, true);
+        b.resize(1024, 0);
+        let pe = 0x80;
+        b[pe + 6..pe + 8].copy_from_slice(&u16::try_from(names.len()).unwrap().to_le_bytes());
+        b[pe + 20..pe + 22].copy_from_slice(&0xF0u16.to_le_bytes());
+        let table = pe + 24 + 0xF0;
+        for (i, n) in names.iter().enumerate() {
+            b[table + 40 * i..table + 40 * i + n.len()].copy_from_slice(n.as_bytes());
+        }
+        b
+    }
+
+    #[test]
+    fn finds_protector_sections() {
+        assert_eq!(
+            pe_sections(&with_sections(&[".text", ".vmp0"])),
+            [".text", ".vmp0"]
+        );
+        assert_eq!(
+            protector(&with_sections(&[".text", ".vmp0", ".vmp1"])),
+            Some("VMProtect")
+        );
+        assert_eq!(
+            protector(&with_sections(&[".text", ".themida"])),
+            Some("Themida")
+        );
+        assert_eq!(
+            protector(&with_sections(&[".text", ".rdata", "UPX0"])),
+            None
+        );
+        assert_eq!(protector(b"MZ"), None);
+        // A count bigger than the bytes we have stops at the end of the head.
+        let mut b = with_sections(&[".text"]);
+        b[0x80 + 6] = 90;
+        assert_eq!(pe_sections(&b).len(), 16); // (1024 - 392) / 40, names need 8 bytes
     }
 
     #[test]

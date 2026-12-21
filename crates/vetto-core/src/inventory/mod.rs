@@ -293,6 +293,9 @@ pub fn build(
         let mut signals = file_type::name_signals(kind, &file_name(&path));
         let tricks = signals.clone();
         signals.extend(location_signals(&path, kind, cfg));
+        if kind.is_executable() && file_type::protector(&hashed.head).is_some() {
+            signals.push(ReasonCategory::Protector);
+        }
         let priority = path_priority(&path, kind, hashed.size, &tricks, cfg);
         let unique = groups
             .entry(hashed.sha256.clone())

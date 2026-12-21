@@ -18,6 +18,7 @@ use vetto_core::engines::clamav::ClamavConfig;
 use vetto_core::engines::defender::DefenderConfig;
 use vetto_core::engines::virustotal::client::{ApiKey, PUBLIC_API, VtClient};
 use vetto_core::inventory::InventoryConfig;
+use vetto_core::platform::signature::SignatureConfig;
 use vetto_core::report::Mode;
 use vetto_core::scan::{self, ScanConfig, Services, Stage, VtUnused};
 use vetto_core::verdict::exit_code;
@@ -175,6 +176,7 @@ fn scan_cmd(paths: &[PathBuf], mode: ModeArg, json: bool, offline: bool) -> Exit
         clamav: ClamavConfig::new(clamav_dir.join("clamscan.exe"), clamav_db),
         defender: DefenderConfig::default(),
         inventory: InventoryConfig::default(),
+        signature: SignatureConfig::default(),
         mode: match mode {
             ModeArg::Auto => None,
             ModeArg::Simple => Some(Mode::Simple),
@@ -185,6 +187,7 @@ fn scan_cmd(paths: &[PathBuf], mode: ModeArg, json: bool, offline: bool) -> Exit
     let progress = |s: Stage| {
         let msg = match s {
             Stage::Inventory => "Listing files…".to_owned(),
+            Stage::Signatures { files } => format!("Signatures: checking {files} file(s)…"),
             Stage::Clamav { files } => format!("ClamAV: checking {files} file(s)…"),
             Stage::Defender { files } => format!("Defender: checking {files} file(s)…"),
             Stage::VirusTotal { hashes } => {

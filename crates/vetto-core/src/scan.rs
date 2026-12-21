@@ -17,6 +17,7 @@ use crate::engines::virustotal::{self, Lookup, VtRun};
 use crate::engines::{EngineOutput, FileOutcome};
 use crate::error::{EngineId, Interrupt, SystemError, SystemErrorCode};
 use crate::inventory::{self, InventoryConfig, UniqueFile};
+use crate::platform::signature::{self, SignatureConfig};
 use crate::report::{
     EngineReport, EngineStatus, Engines, Finding, Gap, Mode, Outcome, ReportParts, ScanReport,
     Signature, Summary, VirusTotalReport,
@@ -35,6 +36,7 @@ pub struct ScanConfig {
     pub clamav: ClamavConfig,
     pub defender: DefenderConfig,
     pub inventory: InventoryConfig,
+    pub signature: SignatureConfig,
     /// `None` = auto: one folder → composite, files → simple.
     pub mode: Option<Mode>,
     pub vt_unused: VtUnused,
@@ -43,6 +45,7 @@ pub struct ScanConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
     Inventory,
+    Signatures { files: usize },
     Clamav { files: usize },
     Defender { files: usize },
     VirusTotal { hashes: usize },
@@ -103,6 +106,11 @@ fn status_of(out: &EngineOutput) -> EngineStatus {
 
 /// Which files VirusTotal looks up: all of them in simple mode, executables and
 /// scripts in composite mode (specification §2).
+/// Files whose signature means something: executables and scripts.
+fn wants_signature(f: &UniqueFile) -> bool {
+    f.kind.is_executable() || matches!(f.kind, inventory::file_type::FileKind::Script(_))
+}
+
 fn wants_vt(mode: Mode, f: &UniqueFile) -> bool {
     match mode {
         Mode::Simple => true,
@@ -189,6 +197,21 @@ fn scan_into(
     parts.summary.files = inv.total_files;
     parts.summary.unique_files = inv.files.len() as u64;
     parts.gaps.clone_from(&inv.gaps);
+
+    let sig_paths: Vec<PathBuf> = inv
+        .files
+        .iter()
+        .filter(|f| wants_signature(f))
+        .map(|f| f.paths[0].clone())
+        .collect();
+    (svc.progress)(Stage::Signatures {
+        files: sig_paths.len(),
+    });
+    let sigs = match signature::check(&cfg.signature, &sig_paths, stop) {
+        Ok(s) => s,
+        Err(Interrupt::Cancelled) => return Outcome::Cancelled,
+        Err(Interrupt::Failed(e)) => return Outcome::Error(e),
+    };
 
     let main_paths: Vec<PathBuf> = inv.files.iter().map(|f| f.paths[0].clone()).collect();
     let vt_hashes: Vec<String> = inv
@@ -308,13 +331,24 @@ fn scan_into(
                 );
             }
         };
+        let info = sigs.get(main);
+        let sig = info.map_or(Signature::Unknown, |i| i.status);
+        let signer = info.and_then(|i| i.signer.clone());
+        // A Steam DLL validly signed by Valve is the real one, not an emulator.
+        let valve =
+            sig == Signature::Valid && signer.as_deref().is_some_and(|s| s.starts_with("Valve"));
+        let signals: Vec<_> = f
+            .signals
+            .iter()
+            .copied()
+            .filter(|s| !(valve && *s == crate::report::ReasonCategory::SteamEmulator))
+            .collect();
         let fv = evaluate(&Evidence {
             clamav: c,
             defender: d,
             virustotal: vt_ev,
-            static_signals: &f.signals,
-            // Authenticode is not checked yet (D10): unknown, never "valid".
-            signature: Signature::Unknown,
+            static_signals: &signals,
+            signature: sig,
             scanned_at: &scanned_at,
         });
         let path = display(main);
@@ -337,8 +371,8 @@ fn scan_into(
             size: Some(f.size),
             real_type: Some(f.kind.tag().to_owned()),
             verdict: fv.verdict,
-            signature: Signature::Unknown,
-            signer: None,
+            signature: sig,
+            signer,
             observations: fv.observations,
             reasons: fv.reasons,
         });
@@ -403,6 +437,7 @@ mod tests {
                 timeout: Duration::from_secs(5),
             },
             inventory: InventoryConfig::default(),
+            signature: SignatureConfig::default(),
             mode: None,
             vt_unused: VtUnused::Offline,
         }

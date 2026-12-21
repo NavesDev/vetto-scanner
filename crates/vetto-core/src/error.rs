@@ -100,6 +100,14 @@ impl SystemError {
         self
     }
 
+    /// Sets the engine when there is one (helper tools have none).
+    pub fn with_engine_opt(mut self, engine: Option<EngineId>) -> Self {
+        if engine.is_some() {
+            self.engine = engine;
+        }
+        self
+    }
+
     #[must_use]
     pub fn with_path(mut self, path: impl Into<String>) -> Self {
         self.path = Some(path.into());

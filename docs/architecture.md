@@ -81,7 +81,7 @@ Static analysis (file type by content, PE parsing with `goblin`, Authenticode vi
 
 ### D7. Concurrency and cancellation
 
-**Now:** `scan::run` uses OS threads: VirusTotal lookups on one thread while ClamAV and then Defender run on the caller's; one stop flag carries both Ctrl+C and the first system error. Authenticode (signature) and protector detection are not wired yet, so `signature` is `unknown`. **Target:** **Decision:** `tokio` runtime. The pipeline is a set of stages connected by bounded channels; ClamAV and Defender run in parallel on local files while the VirusTotal queue drains. A single `CancellationToken` reaches every stage; the first `SystemError` cancels it. Progress events (`ScanEvent`) go to the UI as Tauri events and to stderr in the CLI.
+**Now:** `scan::run` uses OS threads: VirusTotal lookups on one thread while ClamAV and then Defender run on the caller's; one stop flag carries both Ctrl+C and the first system error. Before the engines, `platform::signature` checks Authenticode for executables and scripts in batches of 500 through `Get-AuthenticodeSignature` (paths as JSON on stdin, ~0.7 s per batch, catalog-signed Windows files count as valid; `UnknownError` is `unknown`, never "broken"). Protectors are found by PE section names (`.vmp0`, `.themida`, `.winlice`, `.enigma1`) in the first 4 KiB. **Target:** **Decision:** `tokio` runtime. The pipeline is a set of stages connected by bounded channels; ClamAV and Defender run in parallel on local files while the VirusTotal queue drains. A single `CancellationToken` reaches every stage; the first `SystemError` cancels it. Progress events (`ScanEvent`) go to the UI as Tauri events and to stderr in the CLI.
 
 ### D8. Inventory, dedup and priority
 

@@ -2,11 +2,11 @@
 //! a time limit and cancellation. stdout and stderr are drained on their own
 //! threads so a chatty engine cannot block on a full pipe.
 //!
-//! Job Objects (so grandchildren die too) arrive with the Defender adapter;
-//! `clamscan.exe` starts no children.
+//! Also runs helper tools that are not engines (the signature check), with
+//! input on stdin so file names never go through a command line.
 
 use std::ffi::OsString;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,10 +35,10 @@ fn drain(mut pipe: impl Read + Send + 'static) -> JoinHandle<std::io::Result<Vec
 
 fn join(
     handle: Option<JoinHandle<std::io::Result<Vec<u8>>>>,
-    engine: EngineId,
+    engine: Option<EngineId>,
 ) -> Result<Vec<u8>, SystemError> {
     let fail = |m: String| {
-        SystemError::new(SystemErrorCode::EngineUnexpectedOutput, m).with_engine(engine)
+        SystemError::new(SystemErrorCode::EngineUnexpectedOutput, m).with_engine_opt(engine)
     };
     match handle {
         None => Ok(Vec::new()),
@@ -49,7 +49,7 @@ fn join(
                 SystemErrorCode::Internal,
                 "output reader thread panicked",
             )
-            .with_engine(engine)),
+            .with_engine_opt(engine)),
         },
     }
 }
@@ -71,9 +71,35 @@ pub fn run(
     timeout: Duration,
     cancel: &AtomicBool,
 ) -> Result<ProcessOutput, Interrupt> {
+    run_inner(Some(engine), program, args, None, timeout, cancel)
+}
+
+/// Runs a helper tool that is not an engine, writing `input` to its stdin.
+pub fn run_tool(
+    program: &Path,
+    args: &[OsString],
+    input: Vec<u8>,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<ProcessOutput, Interrupt> {
+    run_inner(None, program, args, Some(input), timeout, cancel)
+}
+
+fn run_inner(
+    engine: Option<EngineId>,
+    program: &Path,
+    args: &[OsString],
+    input: Option<Vec<u8>>,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<ProcessOutput, Interrupt> {
     let mut child = Command::new(program)
         .args(args)
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -84,8 +110,12 @@ pub fn run(
                 SystemErrorCode::EngineCrashed
             };
             SystemError::new(code, format!("cannot start {}: {e}", program.display()))
-                .with_engine(engine)
+                .with_engine_opt(engine)
         })?;
+    let writer = match (child.stdin.take(), input) {
+        (Some(mut pipe), Some(bytes)) => Some(thread::spawn(move || pipe.write_all(&bytes))),
+        _ => None,
+    };
     let out = child.stdout.take().map(drain);
     let err = child.stderr.take().map(drain);
 
@@ -101,7 +131,7 @@ pub fn run(
                 SystemErrorCode::EngineTimeout,
                 format!("no answer after {} s", timeout.as_secs()),
             )
-            .with_engine(engine)
+            .with_engine_opt(engine)
             .into());
         }
         match child.try_wait() {
@@ -113,11 +143,31 @@ pub fn run(
                     SystemErrorCode::EngineCrashed,
                     format!("cannot wait for engine: {e}"),
                 )
-                .with_engine(engine)
+                .with_engine_opt(engine)
                 .into());
             }
         }
     };
+    if let Some(w) = writer {
+        match w.join() {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                return Err(SystemError::new(
+                    SystemErrorCode::EngineCrashed,
+                    format!("could not send input: {e}"),
+                )
+                .with_engine_opt(engine)
+                .into());
+            }
+            Err(_) => {
+                return Err(SystemError::new(
+                    SystemErrorCode::Internal,
+                    "input writer thread panicked",
+                )
+                .into());
+            }
+        }
+    }
     Ok(ProcessOutput {
         code: status.code(),
         stdout: join(out, engine)?,
@@ -212,5 +262,20 @@ mod tests {
         )
         .unwrap();
         assert!(o.stdout.len() > 100_000);
+    }
+
+    #[test]
+    fn tool_reads_its_input_from_stdin() {
+        let input = "ação & $(x)\r\n".as_bytes().to_vec();
+        let out = run_tool(
+            &cmd(),
+            &args(&["/C", "more"]),
+            input,
+            Duration::from_secs(10),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(out.code, Some(0));
+        assert!(!out.stdout.is_empty());
     }
 }
