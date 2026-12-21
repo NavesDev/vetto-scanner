@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vetto: mockup</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light;--blue:#2f6fd6;--bg:#f3f2ee;--panel:#ffffff;--soft:#ecebe6;--ink:#1f1f1e;--mut:#66655f;--line:#dcdbd5;
+--red:#b3302b;--redb:#fcebea;--amb:#80560a;--ambb:#fcf2dc;--grn:#1f7a42;--grnb:#e5f4ea;--gry:#4c4b47;--gryb:#ecebe6;--r:22px}
+:root[data-theme=dark]{color-scheme:dark;--bg:#171716;--panel:#232322;--soft:#2e2e2c;--ink:#f1f0ec;--mut:#b4b3ad;--line:#3b3b38;
+--red:#f19a94;--redb:#3d1c1a;--amb:#f0c674;--ambb:#3a2c10;--grn:#7fd39d;--grnb:#17321f;--gry:#d7d6d0;--gryb:#34342f}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;font:15px/1.55 Poppins,"Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #8fb8f5;outline-offset:2px}
+/* review bar (not part of the app) */
+.review{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:12px 20px;background:#1f1f1e;color:#f1f0ec;font-size:14px}
+.review b{font-weight:600}.review .grp{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.review button{border:1px solid #4a4a46;background:none;border-radius:99px;padding:6px 14px;min-height:36px}
+.review button[aria-pressed=true]{background:#f1f0ec;color:#1f1f1e;border-color:#f1f0ec}
+.stage{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:24px;padding:24px;max-width:1400px;margin:auto}
+@media(max-width:1000px){.stage{grid-template-columns:1fr}}
+.notes{font-size:14px;color:var(--mut)}.notes h2{font-size:16px;color:var(--ink);margin:0 0 8px;font-weight:600}
+.notes ul{padding-left:18px;margin:0 0 16px}.notes li{margin:6px 0}.notes a{color:var(--blue)}
+/* app window */
+.win{position:relative;border-radius:18px;overflow:hidden;min-height:640px;box-shadow:0 24px 60px rgb(0 0 0/.18);background:var(--bg);display:flex;flex-direction:column}
+.title{display:flex;align-items:center;gap:10px;padding:10px 14px;font-size:13px;color:var(--mut)}
+.title .dots{margin-left:auto;display:flex;gap:6px}.title .dots i{width:12px;height:12px;border-radius:50%;background:var(--line);display:block}
+.logo{display:flex;align-items:center;gap:8px;font-weight:600;color:var(--ink);font-size:15px}
+.logo svg{width:22px;height:22px}
+.body{flex:1;display:flex;min-height:0}
+.main{flex:1;padding:24px 28px 32px;overflow:auto}
+.nav{display:flex;gap:6px}
+.nav button{border:0;background:none;border-radius:99px;padding:8px 14px;min-height:40px;color:var(--mut);display:flex;align-items:center;gap:8px}
+.nav button[aria-current=page]{background:var(--ink);color:var(--panel)}
+.nav svg{width:18px;height:18px}
+.icon-btn{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--panel);display:grid;place-items:center}
+.icon-btn svg{width:20px;height:20px}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:99px;padding:3px 12px;font-size:13px;font-weight:500;white-space:nowrap}
+.pill svg{width:15px;height:15px}
+.btn{border:0;border-radius:99px;padding:0 22px;min-height:46px;background:var(--blue);color:#fff;font-weight:500}
+.btn.ghost{background:none;border:1px solid var(--line);color:var(--ink)}
+.card{background:var(--panel);border-radius:var(--r);padding:20px}
+h1{font-size:28px;line-height:1.15;margin:0 0 6px;font-weight:600}
+h3{font-size:16px;margin:0 0 10px;font-weight:600}
+.mut{color:var(--mut)}.small{font-size:13px}
+.v-r{background:var(--redb);color:var(--red)}.v-a{background:var(--ambb);color:var(--amb)}.v-g{background:var(--grnb);color:var(--grn)}.v-n{background:var(--gryb);color:var(--gry)}
+.verdict{display:flex;gap:16px;align-items:flex-start;border-radius:var(--r);padding:22px}
+.verdict svg{width:40px;height:40px;flex:none}
+.verdict b{display:block;font-size:24px;font-weight:600;line-height:1.2}
+.engines{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}
+.eng{background:var(--panel);border-radius:16px;padding:12px 14px;font-size:13px}.eng b{display:block;font-size:14px;font-weight:600;margin-bottom:4px}
+.list{display:flex;flex-direction:column;gap:8px}
+.row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 14px;align-items:center;background:var(--panel);border-radius:16px;padding:12px 16px;border:0;text-align:left;width:100%}
+.row .ic{width:36px;height:36px;border-radius:50%;display:grid;place-items:center}.row .ic svg{width:18px;height:18px}
+.row small{grid-column:2/-1;color:var(--mut);font-size:13px}
+.gaps{border:1px dashed var(--line);border-radius:16px;padding:12px 16px;font-size:14px;margin-top:12px}
+.drop{border-radius:28px;padding:56px 24px;text-align:center;border:2px dashed var(--line);background:var(--panel)}
+.drop svg{width:56px;height:56px;color:var(--blue)}
+.seg{display:inline-flex;background:var(--soft);border-radius:99px;padding:4px;gap:2px}
+.seg button{border:0;background:none;border-radius:99px;padding:6px 16px;min-height:36px}.seg button[aria-pressed=true]{background:var(--panel);box-shadow:0 1px 3px rgb(0 0 0/.12)}
+.prog{height:8px;border-radius:99px;background:var(--soft);overflow:hidden}.prog i{display:block;height:100%;background:var(--blue);border-radius:99px}
+.steps{display:flex;gap:6px;flex-wrap:wrap;margin:14px 0}.steps span{font-size:13px;padding:4px 12px;border-radius:99px;background:var(--soft);color:var(--mut)}
+.steps span.on{background:var(--blue);color:#fff}.steps span.done{background:var(--grnb);color:var(--grn)}
+.kv{display:grid;grid-template-columns:140px minmax(0,1fr);gap:8px 16px;font-size:14px}.kv dt{color:var(--mut)}.kv dd{margin:0}
+.bar{display:flex;align-items:center;gap:10px;font-size:13px}.bar .track{flex:1;height:8px;border-radius:99px;background:var(--soft);overflow:hidden}.bar .track i{display:block;height:100%;background:var(--red)}
+.set{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 0;border-bottom:1px solid var(--line)}.set:last-child{border:0}
+.field{display:flex;gap:8px;align-items:center;background:var(--soft);border-radius:99px;padding:4px 4px 4px 16px}
+.field input{flex:1;border:0;background:none;font:inherit;color:inherit;min-height:38px}
+.states{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.banner{display:flex;gap:12px;align-items:flex-start;border-radius:18px;padding:14px 16px;font-size:14px}.banner svg{width:22px;height:22px;flex:none}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+code{font-family:"Cascadia Mono",Consolas,monospace;font-size:13px;overflow-wrap:anywhere}
+
+/* ---------- Variation A: Glass (visionOS) ---------- */
+.va{background:radial-gradient(1200px 600px at 10% -10%,#9ec2ff 0%,transparent 60%),radial-gradient(900px 500px at 110% 10%,#ffd9b0 0%,transparent 55%),radial-gradient(900px 700px at 50% 120%,#c9b8ff 0%,transparent 60%),var(--bg)}
+:root[data-theme=dark] .va{background:radial-gradient(1200px 600px at 10% -10%,#1e3d74 0%,transparent 60%),radial-gradient(900px 500px at 110% 10%,#4a2f17 0%,transparent 55%),radial-gradient(900px 700px at 50% 120%,#2d2357 0%,transparent 60%),var(--bg)}
+.va .card,.va .row,.va .eng,.va .drop,.va .icon-btn,.va .topbar{background:color-mix(in srgb,var(--panel) 55%,transparent);backdrop-filter:blur(24px) saturate(1.4);-webkit-backdrop-filter:blur(24px) saturate(1.4);border:1px solid color-mix(in srgb,#fff 45%,transparent)}
+:root[data-theme=dark] .va .card,:root[data-theme=dark] .va .row,:root[data-theme=dark] .va .eng,:root[data-theme=dark] .va .drop,:root[data-theme=dark] .va .icon-btn,:root[data-theme=dark] .va .topbar{border-color:color-mix(in srgb,#fff 10%,transparent)}
+.va .topbar{margin:6px auto 0;border-radius:99px;padding:5px;display:flex;gap:4px}
+.va .drop{border-style:solid;position:relative;overflow:hidden}
+.va .drop::before{content:"";position:absolute;inset:-2px;border-radius:30px;padding:2px;background:conic-gradient(from var(--a,0deg),#2f6fd6,#9ec2ff,#c9b8ff,#2f6fd6);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;animation:spin 6s linear infinite}
+@property --a{syntax:"<angle>";inherits:false;initial-value:0deg}
+@keyframes spin{to{--a:360deg}}
+@media (prefers-reduced-motion:reduce){.va .drop::before{animation:none}}
+.va .verdict{backdrop-filter:blur(20px)}
+.va .main{max-width:880px;margin:0 auto;width:100%}
+
+/* ---------- Variation B: Calm (Clickly base) ---------- */
+.vb .side{width:210px;padding:12px;display:flex;flex-direction:column;gap:4px;border-right:1px solid var(--line);background:var(--panel)}
+.vb .side .nav{flex-direction:column}
+.vb .side .nav button{justify-content:flex-start;border-radius:12px}
+.vb .side .nav button[aria-current=page]{background:var(--soft);color:var(--ink);font-weight:500}
+.vb .card,.vb .row,.vb .eng{border:1px solid var(--line)}
+.vb{--r:16px}
+
+/* ---------- Variation C: Focus ---------- */
+.vc .main{max-width:640px;margin:0 auto;width:100%;padding-bottom:110px}
+.vc .dock{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);border-radius:99px;padding:6px;display:flex;gap:4px;box-shadow:0 10px 30px rgb(0 0 0/.25)}
+.vc .dock .nav button{color:color-mix(in srgb,var(--panel) 70%,transparent)}
+.vc .dock .nav button[aria-current=page]{background:var(--panel);color:var(--ink)}
+.vc .dock .nav button span{display:none}.vc .dock .nav button[aria-current=page] span{display:inline}
+.vc .verdict{flex-direction:column;align-items:center;text-align:center;padding:36px 24px}
+.vc .verdict svg{width:64px;height:64px}.vc .verdict b{font-size:30px}
+.vc .row{background:none;border-bottom:1px solid var(--line);border-radius:0;padding:14px 4px}
+.vc .eng{background:none;border:1px solid var(--line)}
+.vc .card{background:none;border:1px solid var(--line)}
+</style>
+</head>
+<body>
+<div class="review" role="region" aria-label="Controles do mockup (não fazem parte do app)">
+  <b>Vetto · mockup</b>
+  <div class="grp" role="group" aria-label="Variação"><span>Variação</span>
+    <button data-var="a" aria-pressed="true">A · Vidro</button><button data-var="b" aria-pressed="false">B · Sóbrio</button><button data-var="c" aria-pressed="false">C · Foco</button></div>
+  <div class="grp" role="group" aria-label="Tela"><span>Tela</span><span id="screenBtns" class="grp"></span></div>
+  <div class="grp" role="group" aria-label="Tema"><button data-theme-btn="light" aria-pressed="true">Claro</button><button data-theme-btn="dark" aria-pressed="false">Escuro</button></div>
+</div>
+<div class="stage">
+  <div class="win" id="win"></div>
+  <aside class="notes" id="notes"></aside>
+</div>
+<script>
+{
+const I = {
+  logo:'<svg viewBox="0 0 24 24" fill="none" stroke="#2f6fd6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5l8 15 8-15"/><path d="M9 5l3 6 3-6"/></svg>',
+  home:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>',
+  hist:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>',
+  gear:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>',
+  danger:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9.5 9.5 5 5m0-5-5 5"/></svg>',
+  susp:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>',
+  inc:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>',
+  nothing:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/><path d="m8.5 11 2 2 3.5-3.5"/></svg>',
+  error:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>',
+  file:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>',
+  back:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>',
+  wifi:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 2 20 20"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M2 8.8a15 15 0 0 1 4.2-2.6"/><path d="M10.7 5.1A15 15 0 0 1 22 8.8"/><path d="M12 20h.01"/></svg>',
+  key:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>',
+};
+const V = {
+  dangerous:{t:'Perigoso',c:'v-r',i:I.danger},
+  suspicious:{t:'Suspeito',c:'v-a',i:I.susp},
+  inconclusive:{t:'Inconclusivo',c:'v-n',i:I.inc},
+  nothing:{t:'Nada encontrado',c:'v-g',i:I.nothing},
+  error:{t:'Erro',c:'v-r',i:I.error},
+};
+const pill = (k,txt) => `<span class="pill ${V[k].c}">${V[k].i}${txt ?? V[k].t}</span>`;
+const files = [
+  {n:'OnlineFix64.dll',v:'suspicious',vt:'39 de 66',why:'Crack e trojan genérico. Sem assinatura, código ofuscado (VMProtect).'},
+  {n:'winmm.dll',v:'suspicious',vt:'22 de 69',why:'Nome de DLL do Windows dentro da pasta do jogo.'},
+  {n:'StubDRM64.dll',v:'suspicious',vt:'6 de 68',why:'Quase tudo GameHack ou programa indesejado.'},
+  {n:'VisualCppRedist_AIO.exe',v:'suspicious',vt:'1 de 67',why:'Só alerta de compactador. Provável falso positivo.'},
+  {n:'SparkingZERO-Win64-Shipping.exe',v:'suspicious',vt:'0 de 68',why:'Só o ClamAV acusa: PUA.Win.Adware.'},
+  {n:'steam_api64.dll',v:'nothing',vt:'0 de 69',why:'Assinatura inválida, nenhuma detecção.'},
+];
+const engines = (vt='Cota esgotada', vtc='v-a') => `<div class="engines">
+  <div class="eng"><b>ClamAV</b><span class="pill v-g">Concluído</span><div class="mut small" style="margin-top:6px">Base de hoje</div></div>
+  <div class="eng"><b>Defender</b><span class="pill v-g">Concluído</span><div class="mut small" style="margin-top:6px">Sem agir no arquivo</div></div>
+  <div class="eng"><b>VirusTotal</b><span class="pill ${vtc}">${vt}</span><div class="mut small" style="margin-top:6px">Só hash, nada enviado</div></div></div>`;
+
+const S = {
+  home:{label:'Início', nav:'home', html:()=>`
+    <h1>O que você quer verificar?</h1><p class="mut">Nada sai do seu PC. Só o hash vai ao VirusTotal.</p>
+    <div class="drop" style="margin:18px 0">${I.home}<h3 style="margin-top:12px">Solte um arquivo ou uma pasta</h3>
+      <p class="mut small">ou</p><button class="btn">Escolher</button></div>
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap"><span class="mut small">Modo detectado</span>
+      <div class="seg" role="group" aria-label="Modo"><button aria-pressed="false">Simples</button><button aria-pressed="true">Composto</button></div>
+      <span class="mut small">Pasta com 412 arquivos</span></div>`},
+  scanning:{label:'Andamento', nav:'home', html:()=>`
+    <h1>Verificando "Exemplo"</h1><p class="mut">Composto · 390 arquivos únicos · executáveis primeiro</p>
+    <div class="steps"><span class="done">Inventariar</span><span class="done">Agrupar</span><span class="done">Priorizar</span><span class="on">Verificar</span><span>Explicar</span></div>
+    <div class="prog" aria-label="Progresso 62%"><i style="width:62%"></i></div>
+    <p class="small mut">ClamAV 241/390 · Defender 260/390 · VirusTotal 18/67, próximo lote em 0:42</p>
+    <h3 style="margin-top:18px">Já encontrado</h3>
+    <div class="list">${files.slice(0,2).map(f=>`<div class="row"><span class="ic ${V[f.v].c}">${V[f.v].i}</span><span>${f.n}</span>${pill(f.v,f.vt)}</div>`).join('')}</div>
+    <div style="margin-top:18px"><button class="btn ghost">Cancelar</button></div>`},
+  composite:{label:'Resultado composto', nav:'home', html:()=>`
+    <div class="verdict v-a">${I.susp}<div><b>Suspeito</b><span>5 arquivos acusados. Os rótulos apontam para crack, mas não dá para descartar malware.</span></div></div>
+    ${engines()}
+    <div class="list">${files.map(f=>`<button class="row" data-go="detail"><span class="ic ${V[f.v].c}">${V[f.v].i}</span><span>${f.n}</span>${pill(f.v,f.vt)}<small>${f.why}</small></button>`).join('')}</div>
+    <div class="gaps"><b>Não verificados (13)</b><br><span class="mut">Arquivos acima de 2 GB, limite do ClamAV · 49 executáveis sem consulta ao VirusTotal, cota diária esgotada (volta às 21:00)</span></div>
+    <p class="small mut" style="margin-top:12px">Relatório salvo · <code>vetto report 7f3a --json</code></p>`},
+  simple:{label:'Resultado simples', nav:'home', html:()=>`
+    <div class="verdict v-n">${I.inc}<div><b>Inconclusivo</b><span>Nenhum motor local acusou, mas o VirusTotal nunca viu este arquivo.</span></div></div>
+    ${engines('Nunca visto','v-n')}
+    <div class="card"><h3>traducao-ptbr.zip</h3><dl class="kv">
+      <dt>Conteúdo</dt><dd>Um patch .bps e um leia-me. Nenhum executável escondido.</dd>
+      <dt>VirusTotal</dt><dd>Hash desconhecido. Comum em tradução de fã. Não quer dizer limpo.</dd>
+      <dt>SHA-256</dt><dd><code>9b1c…e04a</code></dd></dl></div>`},
+  detail:{label:'Detalhe do arquivo', nav:'home', html:()=>`
+    <button class="icon-btn" data-go="composite" aria-label="Voltar">${I.back}</button>
+    <h1 style="margin-top:12px">OnlineFix64.dll</h1>${pill('suspicious','Suspeito · tipo crack')}
+    <div class="grid2" style="margin-top:16px">
+      <div class="card"><h3>VirusTotal · 39 de 66</h3>
+        <div class="bar"><span style="width:110px">Crack / HackTool</span><span class="track"><i style="width:62%"></i></span><span>24</span></div>
+        <div class="bar"><span style="width:110px">Trojan genérico</span><span class="track"><i style="width:33%"></i></span><span>13</span></div>
+        <div class="bar"><span style="width:110px">PUA</span><span class="track"><i style="width:5%"></i></span><span>2</span></div>
+        <p class="small mut" style="margin-top:10px">17 grupos independentes. 7 motores com a mesma base (BitDefender, ALYac, eScan, GData…) contam como 1.<br>Análise de 21/12/2026 00:16 UTC.</p></div>
+      <div class="card"><h3>Sinais locais</h3><dl class="kv">
+        <dt>Assinatura</dt><dd>Sem assinatura</dd><dt>Compactador</dt><dd>VMProtect: código que não dá para ler</dd>
+        <dt>ClamAV</dt><dd>Nada</dd><dt>Defender</dt><dd>Nada</dd><dt>Sandbox</dt><dd>1 malicioso, 1 não detectado</dd></dl></div>
+    </div>
+    <div class="banner v-a" style="margin-top:12px">${I.susp}<span>Comporta-se como crack. Isso explica os alertas, mas um crack também pode trazer malware.</span></div>`},
+  history:{label:'Histórico', nav:'hist', html:()=>`
+    <h1>Histórico</h1><p class="mut">Todos os relatórios ficam guardados.</p>
+    <div class="list" style="margin-top:14px">
+      <div class="row"><span class="ic v-a">${I.susp}</span><span>D:\\Jogos\\Exemplo</span>${pill('suspicious')}<small>Hoje, 20:17 · composto · 412 arquivos</small></div>
+      <div class="row"><span class="ic v-n">${I.inc}</span><span>traducao-ptbr.zip</span>${pill('inconclusive')}<small>Hoje, 18:02 · simples</small></div>
+      <div class="row"><span class="ic v-g">${I.nothing}</span><span>patch-v1.2.bps</span>${pill('nothing')}<small>Ontem · simples</small></div>
+      <div class="row"><span class="ic v-r">${I.error}</span><span>E:\\Downloads</span>${pill('error','Erro')}<small>Ontem · parou: base do ClamAV corrompida</small></div></div>`},
+  settings:{label:'Ajustes', nav:'gear', html:()=>`
+    <h1>Ajustes</h1>
+    <div class="card" style="margin-top:14px"><h3>VirusTotal</h3>
+      <div class="field"><input type="password" value="••••••••••••••••" aria-label="Chave do VirusTotal" readonly><button class="btn ghost" style="min-height:38px">Trocar</button></div>
+      <p class="small mut">Guardada no Gerenciador de Credenciais do Windows. Cota de hoje: 312 de 500.</p></div>
+    <div class="card" style="margin-top:12px">
+      <div class="set"><span>ClamAV<br><span class="small mut">Base de 21/12/2026</span></span><button class="btn ghost">Atualizar base</button></div>
+      <div class="set"><span>Atualizações do Vetto<br><span class="small mut">Versão 1.0.0 · canal estável</span></span><button class="btn ghost">Verificar agora</button></div>
+      <div class="set"><span>Tema</span><div class="seg"><button aria-pressed="false">Claro</button><button aria-pressed="false">Escuro</button><button aria-pressed="true">Sistema</button></div></div>
+      <div class="set"><span>Idioma</span><div class="seg"><button aria-pressed="true">Português</button><button aria-pressed="false">English</button></div></div></div>`},
+  states:{label:'Estados difíceis', nav:'home', html:()=>`
+    <h1>Estados difíceis</h1><p class="mut">Como cada lacuna e cada erro aparecem.</p>
+    <div class="states" style="margin-top:14px">
+      <div class="banner v-n">${I.key}<span><b>Sem chave do VirusTotal</b><br>Só ClamAV e Defender. A cobertura é menor. <u>Adicionar chave</u></span></div>
+      <div class="banner v-r">${I.wifi}<span><b>Erro: sem internet</b><br>O VirusTotal falhou 3 vezes. A verificação parou e nada foi concluído. <u>Tentar de novo</u> · <u>Só motores locais</u></span></div>
+      <div class="banner v-a">${I.susp}<span><b>Cota esgotada</b><br>49 executáveis ficaram sem consulta. Os motores locais terminaram. Volta às 21:00.</span></div>
+      <div class="banner v-n">${I.inc}<span><b>Inconclusivo: compactado com senha</b><br>Não dá para ver o que tem dentro. Extraia e verifique de novo.</span></div>
+      <div class="banner v-r">${I.error}<span><b>Erro: Defender indisponível</b><br>Outro antivírus está ativo ou o Defender foi desligado. A verificação parou. Relatório salvo.</span></div>
+      <div class="banner v-r">${I.error}<span><b>Erro: base do ClamAV corrompida</b><br><u>Atualizar base</u> e verificar de novo.</span></div>
+    </div>`},
+};
+const notes = {
+  a:{name:'A · Vidro', refs:[
+    'Painéis de vidro com blur, barra de navegação em pílula e cantos de 22 px: direção visionOS pedida no briefing, com o método do <a href="https://www.tasteskill.dev/">Taste Skill</a> (pouco texto, grupos espaçados).',
+    'Borda animada da área de soltar: ideia do <code>@cult-ui/halo-dropzone</code> (Shoogle). Licença ainda não conferida.',
+    'Fundo com manchas de cor suaves no lugar de 3D, já que o usuário não gosta de 3D com cara de navegador (nota sobre <a href="https://reactbits.dev/">ReactBits</a>).',
+    'Passagem início → andamento → resultado: transição de forma compartilhada do <a href="http://transitions.dev/">Transitions.dev</a> (a área de soltar vira o cartão do veredito).']},
+  b:{name:'B · Sóbrio', refs:[
+    'Barra lateral e cartões com borda fina: base visual do Clickly (Poppins, neutros quentes, azul <code>#2f6fd6</code>).',
+    'Sem blur nem animação contínua: mais leve em PCs fracos e mais fácil de ler em pastas longas.',
+    'Área de soltar com borda tracejada que acende ao arrastar e explica cada recusa: ideia do <code>@stealth/dropzone</code> (Shoogle). Licença não conferida.']},
+  c:{name:'C · Foco', refs:[
+    'Coluna única e veredito grande no centro: uma coisa por tela, o mais perto do "pouco texto" do briefing.',
+    'Dock em pílula escura no rodapé, com ícones redondos: botões de ícone no estilo visionOS.',
+    'Arquivos em leque com anel de progresso no andamento: ideia do <code>@prestige/dropzone</code> (Shoogle). Licença não conferida.',
+    'Linhas sem cartão no resultado: lista longa de arquivos rola melhor.']},
+};
+const common = ['Veredito sempre com ícone e texto, nunca só cor.','"Nada encontrado" usa lupa, não escudo verde: o Vetto nunca diz "seguro".','Lacunas ficam visíveis mesmo quando o veredito é outro.','Números do resultado composto são do caso real de 21/12/2026; o simples é inventado.'];
+
+let st = {v:'a', s:'composite'};
+const navBtns = cur => [['home','Verificar',I.home],['hist','Histórico',I.hist],['gear','Ajustes',I.gear]]
+  .map(([k,t,i])=>`<button data-nav="${k}" ${cur===k?'aria-current="page"':''}>${i}<span>${t}</span></button>`).join('');
+const navTarget = {home:'home', hist:'history', gear:'settings'};
+
+function render(){
+  const scr = S[st.s], v = st.v, nav = `<nav class="nav" aria-label="Navegação">${navBtns(scr.nav)}</nav>`;
+  const title = `<div class="title"><span class="logo">${I.logo}Vetto</span><span class="dots"><i></i><i></i><i></i></span></div>`;
+  let html;
+  if (v==='a') html = `${title}<div style="display:flex;justify-content:center"><div class="topbar">${nav}</div></div><div class="body"><main class="main">${scr.html()}</main></div>`;
+  else if (v==='b') html = `${title}<div class="body"><div class="side">${nav}</div><main class="main">${scr.html()}</main></div>`;
+  else html = `${title}<div class="body"><main class="main">${scr.html()}</main></div><div class="dock">${nav}</div>`;
+  const win = document.getElementById('win');
+  win.className = 'win v'+v; win.innerHTML = html;
+  document.getElementById('notes').innerHTML = `<h2>De onde vem cada parte: ${notes[v].name}</h2><ul>${notes[v].refs.map(r=>`<li>${r}</li>`).join('')}</ul><h2>Vale para as três</h2><ul>${common.map(r=>`<li>${r}</li>`).join('')}</ul>`;
+  document.querySelectorAll('[data-var]').forEach(b=>b.setAttribute('aria-pressed', b.dataset.var===v));
+  document.querySelectorAll('[data-screen]').forEach(b=>b.setAttribute('aria-pressed', b.dataset.screen===st.s));
+}
+document.getElementById('screenBtns').innerHTML = Object.entries(S).map(([k,s])=>`<button data-screen="${k}" aria-pressed="false">${s.label}</button>`).join('');
+document.addEventListener('click', e=>{
+  const t = e.target.closest('button'); if(!t) return;
+  if (t.dataset.var) st.v = t.dataset.var;
+  else if (t.dataset.screen) st.s = t.dataset.screen;
+  else if (t.dataset.nav) st.s = navTarget[t.dataset.nav];
+  else if (t.dataset.go) st.s = t.dataset.go;
+  else if (t.dataset.themeBtn){ document.documentElement.dataset.theme = t.dataset.themeBtn; document.querySelectorAll('[data-theme-btn]').forEach(b=>b.setAttribute('aria-pressed', b===t)); return; }
+  else return;
+  render();
+});
+render();
+}
+</script>
+</body>
+</html>
