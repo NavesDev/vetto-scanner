@@ -18,7 +18,7 @@ There are exactly two kinds of problem:
 | `password_protected` | Archive with a password | `high` |
 | `too_large` | File above an engine's limit (ClamAV reports it thanks to `--alert-exceeds-max`) | `medium` |
 | `archive_limits` | Archive exceeds the extraction limits (size, count, depth) | `medium` |
-| `unsupported_format` | An engine cannot read the format | `medium` |
+| `unsupported_format` | An engine cannot read the format; also a symbolic link or junction, which is never followed (detail says so) | `medium` |
 | `access_denied` | No read permission on that file (decided 2026-12-21) | `high` |
 | `vt_unknown` | VirusTotal returned `404 NotFoundError`: hash never seen | `medium` |
 | `vt_quota_exhausted` | VirusTotal quota is exhausted (persistent `429`, see below); remaining files are not looked up | `medium` |

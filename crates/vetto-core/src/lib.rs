@@ -2,6 +2,7 @@
 //! Knows nothing about the CLI or the app. See `docs/architecture.md`.
 
 pub mod error;
+pub mod inventory;
 pub mod report;
 pub mod verdict;
 

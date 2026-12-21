@@ -9,10 +9,13 @@ repository.workspace = true
 [dependencies]
 serde.workspace = true
 thiserror.workspace = true
+sha2 = "0.10"
+walkdir = "2"
 
 [dev-dependencies]
 serde_json.workspace = true
 jsonschema = { version = "0.33", default-features = false }
+tempfile = "3"
 
 [lints]
 workspace = true

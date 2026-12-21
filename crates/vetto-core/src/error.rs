@@ -114,6 +114,19 @@ pub enum Problem {
     Stop(SystemError),
 }
 
+/// Why a stage stopped before finishing: the user cancelled, or a system error.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Interrupt {
+    Cancelled,
+    Failed(SystemError),
+}
+
+impl From<SystemError> for Interrupt {
+    fn from(e: SystemError) -> Self {
+        Self::Failed(e)
+    }
+}
+
 /// Context needed to classify an I/O error on a file being checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct IoContext {
