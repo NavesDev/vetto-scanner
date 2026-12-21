@@ -77,6 +77,7 @@ Static analysis (file type by content, PE parsing with `goblin`, Authenticode vi
 - **Retries:** exactly as in the error policy table. Every attempt goes into the report.
 - **Key:** Windows Credential Manager (`keyring` crate) for the app and the CLI; `VT_API_KEY` overrides in the CLI. Never in a log, an argument or a report. The quota URL contains the key and is never logged.
 - **Missing fields** in a response are "no information", never an error and never a signal.
+- **Implemented** in `engines/virustotal/` (blocking `ureq` with rustls, redirects off, 30 s timeout; the queue gets a `Clock` so its waits are tested instantly). The quota call runs first: it catches a bad key before any lookup and caps lookups at the remaining daily quota. The fixture `tests/fixtures/virustotal/onlinefix64.json` is synthetic, shaped like a real response with the briefing case's numbers; replace it with a recorded one once a key is available. Still to do: cache, keyring, and `behaviour_summary`.
 
 ### D7. Concurrency and cancellation
 
@@ -212,7 +213,7 @@ certs\  COPYING\  COPYING.txt
 ### Still to run
 
 1. `clamscan` batches vs `clamd` on a large folder.
-2. VirusTotal queue: 67 hashes at 4/min; `overall_quotas`; persistent `429`.
+2. VirusTotal against the real API with a key: 67 hashes at 4/min, `overall_quotas` field names, a real persistent `429` (queue and retries are tested against a fake API and a mock HTTP server).
 3. Tauri NSIS `currentUser` + signed updater + two channels side by side.
 4. Paths longer than 260 characters through every engine.
 5. Defender without admin on Windows 10.

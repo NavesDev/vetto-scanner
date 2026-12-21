@@ -1,0 +1,50 @@
+{
+  "_comment": "SYNTHETIC fixture shaped like VirusTotal API v3 GET /files/{sha256}. Counts, label, categories and date match the briefing's case of 2026-12-21 (39 of 66, trojan.crack/kepavll, trojan 13, hacktool 4, pua 2, one malicious sandbox); per-engine results are abbreviated and illustrative. Replace with a recorded response when a key is available.",
+  "data": {
+    "id": "ae23f76254fbcd88d36ff5d15f958708638cb63e6cebdc1d30247aa559c2340f",
+    "type": "file",
+    "attributes": {
+      "last_analysis_date": 1797812215,
+      "last_analysis_stats": {
+        "malicious": 39,
+        "suspicious": 0,
+        "undetected": 27,
+        "harmless": 0,
+        "timeout": 1,
+        "confirmed-timeout": 0,
+        "failure": 0,
+        "type-unsupported": 3
+      },
+      "last_analysis_results": {
+        "BitDefender": { "category": "malicious", "engine_name": "BitDefender", "result": "Gen:Variant.Crack.Kepavll.12" },
+        "ALYac": { "category": "malicious", "engine_name": "ALYac", "result": "Gen:Variant.Crack.Kepavll.12" },
+        "MicroWorld-eScan": { "category": "malicious", "engine_name": "MicroWorld-eScan", "result": "Gen:Variant.Crack.Kepavll.12" },
+        "GData": { "category": "malicious", "engine_name": "GData", "result": "Gen:Variant.Crack.Kepavll.12" },
+        "Microsoft": { "category": "malicious", "engine_name": "Microsoft", "result": "HackTool:Win64/Crack!MTB" },
+        "Kaspersky": { "category": "malicious", "engine_name": "Kaspersky", "result": "not-a-virus:HEUR:RiskTool.Win64.Crack.gen" },
+        "ESET-NOD32": { "category": "malicious", "engine_name": "ESET-NOD32", "result": "a variant of Win64/HackTool.Crack.A potentially unsafe" },
+        "Malwarebytes": { "category": "undetected", "engine_name": "Malwarebytes", "result": null },
+        "ClamAV": { "category": "undetected", "engine_name": "ClamAV", "result": null },
+        "Avast-Mobile": { "category": "type-unsupported", "engine_name": "Avast-Mobile", "result": null }
+      },
+      "popular_threat_classification": {
+        "suggested_threat_label": "trojan.crack/kepavll",
+        "popular_threat_category": [
+          { "count": 13, "value": "trojan" },
+          { "count": 4, "value": "hacktool" },
+          { "count": 2, "value": "pua" }
+        ],
+        "popular_threat_name": [
+          { "count": 6, "value": "crack" },
+          { "count": 5, "value": "kepavll" }
+        ]
+      },
+      "sandbox_verdicts": {
+        "Zenbox": { "category": "malicious", "sandbox_name": "Zenbox", "malware_classification": ["MALWARE"] },
+        "C2AE": { "category": "undetected", "sandbox_name": "C2AE", "malware_classification": ["UNKNOWN_VERDICT"] }
+      },
+      "names": ["OnlineFix64.dll"],
+      "type_tag": "pedll"
+    }
+  }
+}

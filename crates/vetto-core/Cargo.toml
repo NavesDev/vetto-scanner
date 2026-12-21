@@ -11,9 +11,11 @@ serde.workspace = true
 thiserror.workspace = true
 sha2 = "0.10"
 walkdir = "2"
+serde_json.workspace = true
+ureq = { version = "2", default-features = false, features = ["tls"] }
 
 [dev-dependencies]
-serde_json.workspace = true
+mockito = "1"
 jsonschema = { version = "0.33", default-features = false }
 tempfile = "3"
 

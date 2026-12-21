@@ -5,6 +5,7 @@
 pub mod clamav;
 pub mod defender;
 pub mod process;
+pub mod virustotal;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
