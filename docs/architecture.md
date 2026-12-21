@@ -60,7 +60,7 @@ trait Engine {
 - **Defender:** `%ProgramFiles%\Windows Defender\MpCmdRun.exe -Scan -ScanType 3 -File <path> -DisableRemediation`. Works without admin (spike below). Exit `2` is ambiguous: the adapter parses the threat block vs `CmdTool: Failed with hr = 0x…`.
 - **VirusTotal:** see D6.
 
-Processes are started with an argument vector (never a shell line) and assigned to a Windows **Job Object** with `KILL_ON_JOB_CLOSE`, so cancelling or crashing ends every child. Each run has a timeout.
+Processes are started with an argument vector (never a shell line), with a timeout, and are killed on cancel (`engines/process.rs`). Neither `clamscan.exe` nor `MpCmdRun.exe` starts child processes (MpCmdRun asks the Defender service, which Vetto must not stop), so a Windows Job Object is not needed in v1; add one if `clamd` or another engine with children is adopted.
 
 Static analysis (file type by content, PE parsing with `goblin`, Authenticode via `WinVerifyTrust`, protector detection) is not an engine; it produces `static` reasons.
 
@@ -162,6 +162,19 @@ Conclusions:
 - Exit `2` means both "threat" and "failure": parse the output, as the briefing warned.
 - Never take paths from Defender's stdout; map results back to the path Vetto passed. Decode stdout with the OEM code page.
 - `-DisableRemediation` left the file in place, but **real-time protection removed EICAR shortly after** (the file was gone when cleanup ran). Tests that use EICAR must expect `removed_during_scan`, and EICAR must be generated at test time, never committed.
+
+Follow-up measurements for the adapter (`engines/defender.rs`, real-binary test in `tests/defender_real.rs`):
+
+| Case | Exit | Output |
+|---|---|---|
+| One file | `0` | **~85 ms per call**, so Vetto calls MpCmdRun once per file and never reads paths back from its output |
+| File the user cannot read (deny ACL) | `0` | `found no threats`: Defender scans as a service and reads it anyway |
+| Path over 260 characters, plain or `\\?\` | `0` | Works both ways |
+| File missing in an existing folder | `2` | `hr = 0x80070002` |
+| File in a missing folder | `2` | `hr = 0x80508023` |
+| Invalid command line | `2` | `hr = 0x80070667` + `Invalid command line argument` (a Vetto bug: `internal`) |
+
+Any other `hr` is `defender_unavailable`. The real-binary test covers only clean and missing files: a detection would need EICAR, which alerts the user. Detections are tested with recorded output.
 
 ### Portable ClamAV (2026-12-21)
 

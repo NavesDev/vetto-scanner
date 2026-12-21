@@ -3,6 +3,7 @@
 //! is a system error too: nothing is assumed clean.
 
 pub mod clamav;
+pub mod defender;
 pub mod process;
 
 use std::collections::BTreeMap;
