@@ -87,32 +87,63 @@ code{font-family:"Cascadia Mono",Consolas,monospace;font-size:13px;overflow-wrap
 .va .verdict{backdrop-filter:blur(20px)}
 .va .main{max-width:880px;margin:0 auto;width:100%}
 
-/* ---------- Variation B: Calm (Clickly base) ---------- */
-.vb .side{width:210px;padding:12px;display:flex;flex-direction:column;gap:4px;border-right:1px solid var(--line);background:var(--panel)}
-.vb .side .nav{flex-direction:column}
-.vb .side .nav button{justify-content:flex-start;border-radius:12px}
-.vb .side .nav button[aria-current=page]{background:var(--soft);color:var(--ink);font-weight:500}
-.vb .card,.vb .row,.vb .eng{border:1px solid var(--line)}
-.vb{--r:16px}
+/* ---------- Shared glass for A2–A4 ---------- */
+.g .card,.g .row,.g .eng,.g .drop,.g .icon-btn,.g .rail,.g .dock,.g .seg{backdrop-filter:blur(var(--blur)) saturate(1.5);-webkit-backdrop-filter:blur(var(--blur)) saturate(1.5)}
+.g .main{position:relative;z-index:1}
+.g .title{position:relative;z-index:1}
 
-/* ---------- Variation C: Focus ---------- */
-.vc .main{max-width:640px;margin:0 auto;width:100%;padding-bottom:110px}
-.vc .dock{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);border-radius:99px;padding:6px;display:flex;gap:4px;box-shadow:0 10px 30px rgb(0 0 0/.25)}
-.vc .dock .nav button{color:color-mix(in srgb,var(--panel) 70%,transparent)}
-.vc .dock .nav button[aria-current=page]{background:var(--panel);color:var(--ink)}
-.vc .dock .nav button span{display:none}.vc .dock .nav button[aria-current=page] span{display:inline}
-.vc .verdict{flex-direction:column;align-items:center;text-align:center;padding:36px 24px}
-.vc .verdict svg{width:64px;height:64px}.vc .verdict b{font-size:30px}
-.vc .row{background:none;border-bottom:1px solid var(--line);border-radius:0;padding:14px 4px}
-.vc .eng{background:none;border:1px solid var(--line)}
-.vc .card{background:none;border:1px solid var(--line)}
+/* ---------- A2: Aurora (dark tinted glass, floating rail) ---------- */
+.va2{--blur:28px;--r:26px;color-scheme:dark;--ink:#f3f2ff;--mut:#b9b6d6;--line:rgb(255 255 255/.12);--panel:#1b1a2b;--soft:rgb(255 255 255/.08);
+  background:radial-gradient(900px 500px at 15% 0%,#3b2a8f 0%,transparent 60%),radial-gradient(800px 600px at 100% 30%,#0f6b8f 0%,transparent 55%),radial-gradient(700px 500px at 40% 110%,#8f2a6b 0%,transparent 60%),#0d0c16;color:var(--ink)}
+.va2 .card,.va2 .row,.va2 .eng,.va2 .drop,.va2 .icon-btn,.va2 .rail{background:rgb(255 255 255/.06);border:1px solid rgb(255 255 255/.12);box-shadow:inset 0 1px 0 rgb(255 255 255/.12)}
+.va2 .rail{margin:8px 0 16px 14px;border-radius:30px;padding:8px;align-self:flex-start}
+.va2 .rail .nav{flex-direction:column}
+.va2 .rail .nav button{width:48px;height:48px;padding:0;justify-content:center;border-radius:50%}
+.va2 .rail .nav button span{display:none}
+.va2 .rail .nav button[aria-current=page]{background:rgb(255 255 255/.92);color:#141322}
+.va2 .main{max-width:860px}
+.va2 .verdict{box-shadow:0 0 60px -10px currentColor;border:1px solid color-mix(in srgb,currentColor 35%,transparent)}
+.va2 .v-a{background:rgb(240 198 116/.12);color:#f5d08a}.va2 .v-r{background:rgb(241 154 148/.12);color:#f7aca6}.va2 .v-g{background:rgb(127 211 157/.12);color:#8fe0ad}.va2 .v-n{background:rgb(255 255 255/.08);color:#e2e0f5}
+.va2 .btn.ghost{border-color:rgb(255 255 255/.2);color:var(--ink)}
+.va2 .drop svg{color:#9ec2ff}.va2 .btn{background:linear-gradient(135deg,#2f6fd6,#7b5cff)}
+.va2 .title .dots i{background:rgb(255 255 255/.2)}
+
+/* ---------- A3: Frosted (milky panels, centred, big verdict ring) ---------- */
+.va3{--blur:40px;--r:30px;
+  background:linear-gradient(160deg,#dfe9fb 0%,#f6efe6 45%,#efe6f7 100%)}
+:root[data-theme=dark] .va3{background:linear-gradient(160deg,#18223a 0%,#221d18 45%,#1f1a29 100%)}
+.va3 .card,.va3 .row,.va3 .eng,.va3 .drop,.va3 .icon-btn,.va3 .seg{background:color-mix(in srgb,var(--panel) 72%,transparent);border:1px solid color-mix(in srgb,var(--panel) 90%,transparent);box-shadow:0 8px 30px rgb(40 50 90/.08)}
+.va3 .topseg{display:flex;justify-content:center;margin:4px 0 0}
+.va3 .topseg .nav{background:color-mix(in srgb,var(--panel) 72%,transparent);backdrop-filter:blur(40px);border-radius:99px;padding:5px;box-shadow:0 8px 30px rgb(40 50 90/.08)}
+.va3 .topseg .nav button[aria-current=page]{background:var(--blue);color:#fff}
+.va3 .main{max-width:720px}
+.va3 h1{font-size:34px;text-align:center}.va3 .main>p.mut:first-of-type{text-align:center}
+.va3 .verdict{flex-direction:column;align-items:center;text-align:center;padding:30px 24px;background:color-mix(in srgb,var(--panel) 72%,transparent)!important;color:var(--ink)!important;border:1px solid color-mix(in srgb,var(--panel) 90%,transparent)}
+.va3 .verdict svg{width:56px;height:56px;padding:22px;box-sizing:content-box;border-radius:50%;box-shadow:0 0 0 10px var(--ring-soft),0 0 0 20px var(--ring-softer)}
+.va3 .verdict.v-a svg{color:var(--amb);background:var(--ambb);--ring-soft:color-mix(in srgb,var(--ambb) 70%,transparent);--ring-softer:color-mix(in srgb,var(--ambb) 35%,transparent)}
+.va3 .verdict.v-n svg{color:var(--gry);background:var(--gryb);--ring-soft:color-mix(in srgb,var(--gryb) 70%,transparent);--ring-softer:color-mix(in srgb,var(--gryb) 35%,transparent)}
+.va3 .verdict b{font-size:30px;margin-top:14px}
+.va3 .drop{border-style:solid;padding:70px 24px}
+
+/* ---------- A4: Strands (clear glass over animated lines, bottom dock) ---------- */
+.va4{--blur:14px;--r:24px;background:var(--bg)}
+.va4 canvas.strands{position:absolute;inset:0;width:100%;height:100%;z-index:0;pointer-events:none}
+.va4 .card,.va4 .row,.va4 .eng,.va4 .drop,.va4 .icon-btn,.va4 .dock{background:color-mix(in srgb,var(--panel) 22%,transparent);border:1px solid transparent;
+  background-clip:padding-box;box-shadow:0 0 0 1px color-mix(in srgb,var(--blue) 25%,transparent),inset 0 1px 0 color-mix(in srgb,#fff 50%,transparent)}
+:root[data-theme=dark] .va4 .card,:root[data-theme=dark] .va4 .row,:root[data-theme=dark] .va4 .eng,:root[data-theme=dark] .va4 .drop,:root[data-theme=dark] .va4 .dock{box-shadow:0 0 0 1px color-mix(in srgb,#8fb8f5 25%,transparent),inset 0 1px 0 rgb(255 255 255/.08)}
+.va4 .main{max-width:820px;padding-bottom:110px}
+.va4 .dock{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);border-radius:99px;padding:6px;z-index:2}
+.va4 .dock .nav button[aria-current=page]{background:var(--ink);color:var(--panel)}
+.va4 .dock .nav button span{display:none}.va4 .dock .nav button[aria-current=page] span{display:inline}
+.va4 .verdict{display:grid;grid-template-columns:auto 1fr;border:1px solid color-mix(in srgb,currentColor 30%,transparent);background-color:transparent!important;backdrop-filter:blur(14px)}
+.va4 .verdict svg{width:48px;height:48px}
 </style>
 </head>
 <body>
 <div class="review" role="region" aria-label="Controles do mockup (não fazem parte do app)">
   <b>Vetto · mockup</b>
   <div class="grp" role="group" aria-label="Variação"><span>Variação</span>
-    <button data-var="a" aria-pressed="true">A · Vidro</button><button data-var="b" aria-pressed="false">B · Sóbrio</button><button data-var="c" aria-pressed="false">C · Foco</button></div>
+    <button data-var="a" aria-pressed="true">A1 · Vidro claro</button><button data-var="a2" aria-pressed="false">A2 · Aurora</button><button data-var="a3" aria-pressed="false">A3 · Fosco</button><button data-var="a4" aria-pressed="false">A4 · Fios</button></div>
   <div class="grp" role="group" aria-label="Tela"><span>Tela</span><span id="screenBtns" class="grp"></span></div>
   <div class="grp" role="group" aria-label="Tema"><button data-theme-btn="light" aria-pressed="true">Claro</button><button data-theme-btn="dark" aria-pressed="false">Escuro</button></div>
 </div>
@@ -230,24 +261,53 @@ const S = {
     </div>`},
 };
 const notes = {
-  a:{name:'A · Vidro', refs:[
+  a:{name:'A1 · Vidro claro (original)', refs:[
     'Painéis de vidro com blur, barra de navegação em pílula e cantos de 22 px: direção visionOS pedida no briefing, com o método do <a href="https://www.tasteskill.dev/">Taste Skill</a> (pouco texto, grupos espaçados).',
     'Borda animada da área de soltar: ideia do <code>@cult-ui/halo-dropzone</code> (Shoogle). Licença ainda não conferida.',
     'Fundo com manchas de cor suaves no lugar de 3D, já que o usuário não gosta de 3D com cara de navegador (nota sobre <a href="https://reactbits.dev/">ReactBits</a>).',
     'Passagem início → andamento → resultado: transição de forma compartilhada do <a href="http://transitions.dev/">Transitions.dev</a> (a área de soltar vira o cartão do veredito).']},
-  b:{name:'B · Sóbrio', refs:[
-    'Barra lateral e cartões com borda fina: base visual do Clickly (Poppins, neutros quentes, azul <code>#2f6fd6</code>).',
-    'Sem blur nem animação contínua: mais leve em PCs fracos e mais fácil de ler em pastas longas.',
-    'Área de soltar com borda tracejada que acende ao arrastar e explica cada recusa: ideia do <code>@stealth/dropzone</code> (Shoogle). Licença não conferida.']},
-  c:{name:'C · Foco', refs:[
-    'Coluna única e veredito grande no centro: uma coisa por tela, o mais perto do "pouco texto" do briefing.',
-    'Dock em pílula escura no rodapé, com ícones redondos: botões de ícone no estilo visionOS.',
-    'Arquivos em leque com anel de progresso no andamento: ideia do <code>@prestige/dropzone</code> (Shoogle). Licença não conferida.',
-    'Linhas sem cartão no resultado: lista longa de arquivos rola melhor.']},
+  a2:{name:'A2 · Aurora', refs:[
+    'Vidro escuro tingido sobre fundo aurora (roxo, azul-petróleo, magenta): o visionOS no modo imersivo. Sempre escuro, ignora o tema.',
+    'Barra de navegação vertical flutuante só com ícones redondos, à esquerda: libera largura para a lista de arquivos.',
+    'Veredito com brilho da própria cor e borda fina iluminada; borda superior clara nos painéis imita a luz batendo no vidro.',
+    'Botão principal em degradê azul → violeta; é o único ponto de cor forte fora do veredito.']},
+  a3:{name:'A3 · Fosco', refs:[
+    'Painéis leitosos com blur forte (40 px) sobre degradê pastel: vidro jateado, menos transparente que o A1 e mais fácil de ler.',
+    'Navegação em pílula segmentada centralizada no topo, com a aba ativa em azul.',
+    'Veredito centralizado com o ícone dentro de anéis concêntricos, a cor fica só no ícone: menos alarmista, o texto carrega a mensagem.',
+    'Título grande e centralizado no início: uma ação por tela.']},
+  a4:{name:'A4 · Fios', refs:[
+    'Fios ondulados animados atrás do vidro: inspirado no Strands do <a href="https://reactbits.dev/">ReactBits</a>, de que o usuário gosta. Fica parado quando o Windows pede menos movimento.',
+    'Vidro mais transparente (blur de 14 px) com contorno azul fino: os fios aparecem através dos painéis.',
+    'Dock de navegação no rodapé, com rótulo só na aba ativa.',
+    'Veredito sem preenchimento, só borda e texto coloridos: o fundo animado continua visível.']},
 };
 const common = ['Veredito sempre com ícone e texto, nunca só cor.','"Nada encontrado" usa lupa, não escudo verde: o Vetto nunca diz "seguro".','Lacunas ficam visíveis mesmo quando o veredito é outro.','Números do resultado composto são do caso real de 21/12/2026; o simples é inventado.'];
 
 let st = {v:'a', s:'composite'};
+let raf = 0;
+function startStrands(cv){
+  cancelAnimationFrame(raf);
+  if (!cv) return;
+  const ctx = cv.getContext('2d'), still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const cols = ['#2f6fd6','#7b9cff','#9ec2ff','#c9b8ff','#ffb98a'];
+  const draw = t => {
+    const w = cv.width = cv.clientWidth * devicePixelRatio, h = cv.height = cv.clientHeight * devicePixelRatio;
+    ctx.clearRect(0,0,w,h); ctx.lineWidth = 2.2 * devicePixelRatio;
+    const dark = document.documentElement.dataset.theme === 'dark';
+    for (let i = 0; i < 14; i++) {
+      ctx.strokeStyle = cols[i % cols.length]; ctx.globalAlpha = dark ? .6 : .55;
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += 8) {
+        const y = h*(.06 + i*.065) + Math.sin(x/w*6 + t/1800 + i*.5)*h*.08 + Math.sin(x/w*2.3 - t/2600 + i)*h*.05;
+        x ? ctx.lineTo(x,y) : ctx.moveTo(x,y);
+      }
+      ctx.stroke();
+    }
+    if (!still) raf = requestAnimationFrame(draw);
+  };
+  raf = requestAnimationFrame(draw);
+}
 const navBtns = cur => [['home','Verificar',I.home],['hist','Histórico',I.hist],['gear','Ajustes',I.gear]]
   .map(([k,t,i])=>`<button data-nav="${k}" ${cur===k?'aria-current="page"':''}>${i}<span>${t}</span></button>`).join('');
 const navTarget = {home:'home', hist:'history', gear:'settings'};
@@ -257,10 +317,12 @@ function render(){
   const title = `<div class="title"><span class="logo">${I.logo}Vetto</span><span class="dots"><i></i><i></i><i></i></span></div>`;
   let html;
   if (v==='a') html = `${title}<div style="display:flex;justify-content:center"><div class="topbar">${nav}</div></div><div class="body"><main class="main">${scr.html()}</main></div>`;
-  else if (v==='b') html = `${title}<div class="body"><div class="side">${nav}</div><main class="main">${scr.html()}</main></div>`;
-  else html = `${title}<div class="body"><main class="main">${scr.html()}</main></div><div class="dock">${nav}</div>`;
+  else if (v==='a2') html = `${title}<div class="body"><div class="rail">${nav}</div><main class="main">${scr.html()}</main></div>`;
+  else if (v==='a3') html = `${title}<div class="topseg">${nav}</div><div class="body"><main class="main">${scr.html()}</main></div>`;
+  else html = `<canvas class="strands" aria-hidden="true"></canvas>${title}<div class="body"><main class="main">${scr.html()}</main></div><div class="dock">${nav}</div>`;
   const win = document.getElementById('win');
-  win.className = 'win v'+v; win.innerHTML = html;
+  win.className = 'win v'+v+(v==='a'?'':' g'); win.innerHTML = html;
+  startStrands(win.querySelector('canvas.strands'));
   document.getElementById('notes').innerHTML = `<h2>De onde vem cada parte: ${notes[v].name}</h2><ul>${notes[v].refs.map(r=>`<li>${r}</li>`).join('')}</ul><h2>Vale para as três</h2><ul>${common.map(r=>`<li>${r}</li>`).join('')}</ul>`;
   document.querySelectorAll('[data-var]').forEach(b=>b.setAttribute('aria-pressed', b.dataset.var===v));
   document.querySelectorAll('[data-screen]').forEach(b=>b.setAttribute('aria-pressed', b.dataset.screen===st.s));
