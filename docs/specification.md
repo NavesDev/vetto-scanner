@@ -101,7 +101,7 @@ vetto config set-key                 # reads the key without echo; refuses when 
 vetto config clear-key
 ```
 
-- Exit codes: `0` nothing found, `10` suspicious, `20` dangerous, `30` inconclusive, `2` error. Proposal: `130` cancelled (Ctrl+C).
+- Exit codes: `0` nothing found, `10` suspicious, `20` dangerous, `30` inconclusive, `2` error. Proposal: `130` cancelled (Ctrl+C). `report show` and `report latest` exit with the saved report's code; `report list` exits `0`.
 - With `--json`, stdout has only JSON; progress and logs go to stderr.
 - Never prompts when stdin is not a terminal; a command that would need input fails with exit `2` and a message.
 - The VirusTotal key comes from Windows Credential Manager or `VT_API_KEY`; never from an argument, never written to a log.

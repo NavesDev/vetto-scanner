@@ -130,6 +130,26 @@ fn finding(f: &Finding, out: &mut String) {
     }
 }
 
+/// One line of `vetto report list`.
+pub fn list_line(r: &ScanReport) -> String {
+    let outcome = match (r.status, r.verdict) {
+        (ScanStatus::Completed, Some(v)) => verdict_text(v).to_lowercase(),
+        (ScanStatus::Error, _) => "error".to_owned(),
+        (ScanStatus::Cancelled, _) => "cancelled".to_owned(),
+        (ScanStatus::Completed, None) => "incomplete".to_owned(),
+    };
+    let input = r.input.first().map(|s| esc(s)).unwrap_or_default();
+    let more = if r.input.len() > 1 {
+        format!(" (+{})", r.input.len() - 1)
+    } else {
+        String::new()
+    };
+    format!(
+        "{}  {}  {:<13}  {:>6} files  {input}{more}",
+        r.started_at, r.id, outcome, r.summary.files
+    )
+}
+
 pub fn human(r: &ScanReport) -> String {
     let mut out = String::new();
     match (r.status, r.verdict, &r.error) {

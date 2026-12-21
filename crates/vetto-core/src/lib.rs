@@ -8,6 +8,7 @@ pub mod inventory;
 pub mod platform;
 pub mod report;
 pub mod scan;
+pub mod store;
 pub mod verdict;
 
 #[cfg(test)]

@@ -21,6 +21,7 @@ use vetto_core::inventory::InventoryConfig;
 use vetto_core::platform::signature::SignatureConfig;
 use vetto_core::report::Mode;
 use vetto_core::scan::{self, ScanConfig, Services, Stage, VtUnused};
+use vetto_core::store;
 use vetto_core::verdict::exit_code;
 
 #[derive(Parser, Debug)]
@@ -134,6 +135,110 @@ fn env_path(var: &str, default: impl FnOnce() -> PathBuf) -> PathBuf {
     std::env::var_os(var).map_or_else(default, PathBuf::from)
 }
 
+fn reports_dir() -> PathBuf {
+    env_path("VETTO_REPORTS_DIR", || local_app_data().join("reports"))
+}
+
+fn print_json(value: &impl serde::Serialize) -> bool {
+    match serde_json::to_string_pretty(value) {
+        Ok(s) => writeln!(std::io::stdout().lock(), "{s}").is_ok(),
+        Err(e) => {
+            eprintln!("vetto: cannot serialize: {e}");
+            false
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ListItem<'a> {
+    id: &'a str,
+    started_at: &'a str,
+    status: vetto_core::report::ScanStatus,
+    verdict: Option<vetto_core::verdict::Verdict>,
+    files: u64,
+    input: &'a [String],
+    path: String,
+}
+
+/// `report show` and `report latest` exit with the saved report's code, so a
+/// script can read the last verdict without scanning again.
+fn report_cmd(action: ReportAction) -> ExitCode {
+    let dir = reports_dir();
+    let fail = |e: vetto_core::error::SystemError| {
+        eprintln!("vetto: {}", render::esc(&e.message));
+        ExitCode::from(exit_code::ERROR)
+    };
+    let (found, json) = match action {
+        ReportAction::List { json } => {
+            let l = match store::list(&dir) {
+                Ok(l) => l,
+                Err(e) => return fail(e),
+            };
+            for u in &l.unreadable {
+                eprintln!(
+                    "vetto: unreadable report {}: {}",
+                    render::esc(&u.path.to_string_lossy()),
+                    render::esc(&u.why)
+                );
+            }
+            if json {
+                let items: Vec<ListItem<'_>> = l
+                    .reports
+                    .iter()
+                    .map(|s| ListItem {
+                        id: &s.report.id,
+                        started_at: &s.report.started_at,
+                        status: s.report.status,
+                        verdict: s.report.verdict,
+                        files: s.report.summary.files,
+                        input: &s.report.input,
+                        path: s.path.to_string_lossy().into_owned(),
+                    })
+                    .collect();
+                return if print_json(&items) {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(exit_code::ERROR)
+                };
+            }
+            if l.reports.is_empty() {
+                println!("No reports yet.");
+            }
+            for s in &l.reports {
+                println!("{}", render::list_line(&s.report));
+            }
+            return ExitCode::SUCCESS;
+        }
+        ReportAction::Show { id, json } => (store::find(&dir, &id), json),
+        ReportAction::Latest { json } => (store::latest(&dir), json),
+    };
+    let saved = match found {
+        Ok(Some(s)) => s,
+        Ok(None) => {
+            eprintln!(
+                "vetto: no such report in {}",
+                render::esc(&dir.to_string_lossy())
+            );
+            return ExitCode::from(exit_code::ERROR);
+        }
+        Err(e) => return fail(e),
+    };
+    if json {
+        if !print_json(&saved.report) {
+            return ExitCode::from(exit_code::ERROR);
+        }
+    } else {
+        print!("{}", render::human(&saved.report));
+        println!(
+            "Report: {} ({})",
+            saved.report.id,
+            render::esc(&saved.path.to_string_lossy())
+        );
+    }
+    ExitCode::from(saved.report.exit_code())
+}
+
 fn scan_cmd(paths: &[PathBuf], mode: ModeArg, json: bool, offline: bool) -> ExitCode {
     let mut inputs = Vec::new();
     for p in paths {
@@ -157,7 +262,7 @@ fn scan_cmd(paths: &[PathBuf], mode: ModeArg, json: bool, offline: bool) -> Exit
     let clamav_db = env_path("VETTO_CLAMAV_DB", || {
         local_app_data().join("clamav").join("db")
     });
-    let reports = env_path("VETTO_REPORTS_DIR", || local_app_data().join("reports"));
+    let reports = reports_dir();
 
     // The key comes only from the environment for now (keyring later, D6). Never printed.
     let key = if offline {
@@ -223,6 +328,7 @@ fn scan_cmd(paths: &[PathBuf], mode: ModeArg, json: bool, offline: bool) -> Exit
         }
     } else {
         print!("{}", render::human(&report));
+        println!("Report id: {}", report.id);
     }
     match saved {
         Ok(p) => eprintln!("Report: {}", render::esc(&p.to_string_lossy())),
@@ -244,7 +350,7 @@ fn main() -> ExitCode {
             json,
             offline,
         } => return scan_cmd(&paths, mode, json, offline),
-        Command::Report { .. } => "report",
+        Command::Report { action } => return report_cmd(action),
         Command::Engines { .. } => "engines",
         Command::Update { .. } => "update",
         Command::Config { .. } => "config",
