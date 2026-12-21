@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/NavesDev/vetto-scanner/docs/report-schema.json",
+  "title": "Vetto scan report",
+  "description": "Written for every scan to %LOCALAPPDATA%\\Vetto\\reports\\. See docs/specification.md section 3.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "vettoVersion", "rulesVersion", "startedAt", "finishedAt", "status", "mode", "input", "engines", "verdict", "summary", "findings", "gaps", "error"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "id": { "type": "string", "pattern": "^[0-9a-f]{8,32}$" },
+    "vettoVersion": { "type": "string" },
+    "rulesVersion": { "type": "string" },
+    "startedAt": { "type": "string", "format": "date-time" },
+    "finishedAt": { "type": "string", "format": "date-time" },
+    "status": { "enum": ["completed", "error", "cancelled"] },
+    "mode": { "enum": ["simple", "composite"] },
+    "input": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "engines": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["clamav", "defender", "virustotal"],
+      "properties": {
+        "clamav": { "$ref": "#/$defs/engine" },
+        "defender": { "$ref": "#/$defs/engine" },
+        "virustotal": { "$ref": "#/$defs/virustotal" }
+      }
+    },
+    "verdict": {
+      "description": "null when status is error or cancelled",
+      "oneOf": [{ "$ref": "#/$defs/verdict" }, { "type": "null" }]
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files", "uniqueFiles", "scanned", "notScanned"],
+      "properties": {
+        "files": { "type": "integer", "minimum": 0 },
+        "uniqueFiles": { "type": "integer", "minimum": 0 },
+        "scanned": { "type": "integer", "minimum": 0 },
+        "notScanned": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" } },
+    "gaps": { "type": "array", "items": { "$ref": "#/$defs/gap" } },
+    "error": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message"],
+          "properties": {
+            "code": { "enum": ["engine_missing", "engine_crashed", "engine_timeout", "engine_unexpected_output", "clamav_database_invalid", "defender_unavailable", "io_failure", "vt_auth", "vt_client", "vt_server", "vt_network", "vt_invalid_response", "report_write_failed", "internal"] },
+            "message": { "type": "string" },
+            "engine": { "enum": ["clamav", "defender", "virustotal", null] },
+            "path": { "type": ["string", "null"] }
+          }
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "completed" } } },
+      "then": { "properties": { "verdict": { "$ref": "#/$defs/verdict" }, "error": { "type": "null" } } }
+    },
+    {
+      "if": { "properties": { "status": { "const": "error" } } },
+      "then": { "properties": { "verdict": { "type": "null" }, "error": { "type": "object" } } }
+    },
+    {
+      "if": { "properties": { "status": { "const": "cancelled" } } },
+      "then": { "properties": { "verdict": { "type": "null" } } }
+    }
+  ],
+  "$defs": {
+    "verdict": { "enum": ["nothing_found", "suspicious", "dangerous", "inconclusive"] },
+    "engineStatus": { "enum": ["completed", "partial", "not_configured", "offline", "quota_exhausted", "failed", "cancelled"] },
+    "engine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": { "$ref": "#/$defs/engineStatus" },
+        "version": { "type": ["string", "null"] },
+        "databaseDate": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "virustotal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "lookups", "attempts"],
+      "properties": {
+        "status": { "$ref": "#/$defs/engineStatus" },
+        "lookups": { "type": "integer", "minimum": 0 },
+        "quota": {
+          "type": ["object", "null"],
+          "properties": {
+            "dailyUsed": { "type": "integer" },
+            "dailyAllowed": { "type": "integer" }
+          }
+        },
+        "attempts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sha256", "attempt", "at", "outcome"],
+            "properties": {
+              "sha256": { "$ref": "#/$defs/sha256" },
+              "attempt": { "type": "integer", "minimum": 1, "maximum": 4 },
+              "at": { "type": "string", "format": "date-time" },
+              "httpStatus": { "type": ["integer", "null"] },
+              "errorCode": { "type": ["string", "null"] },
+              "outcome": { "enum": ["ok", "not_found", "retry", "quota_exhausted", "failed"] }
+            }
+          }
+        }
+      }
+    },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "verdict", "signature", "reasons"],
+      "properties": {
+        "path": { "type": "string" },
+        "otherPaths": { "type": "array", "items": { "type": "string" } },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "size": { "type": "integer", "minimum": 0 },
+        "realType": { "type": ["string", "null"] },
+        "verdict": { "$ref": "#/$defs/verdict" },
+        "signature": { "enum": ["valid", "unsigned", "invalid", "altered", "unknown"] },
+        "signer": { "type": ["string", "null"] },
+        "observations": { "type": "array", "items": { "enum": ["probable_false_positive", "crack_behaviour", "old_analysis"] } },
+        "reasons": { "type": "array", "items": { "$ref": "#/$defs/reason" } }
+      }
+    },
+    "reason": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "category", "analyzedAt"],
+      "properties": {
+        "source": { "enum": ["clamav", "defender", "virustotal", "static"] },
+        "category": { "enum": ["specific_malware", "crack_tool", "pua", "packer", "generic", "type_mismatch", "double_extension", "hidden_executable", "protector", "signature_broken", "system_dll_out_of_place", "steam_emulator", "unsigned", "signed_known_publisher", "sandbox_malicious", "removed_by_defender"] },
+        "label": { "type": ["string", "null"] },
+        "detected": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0 },
+        "independentGroups": { "type": "integer", "minimum": 0 },
+        "detail": { "type": ["string", "null"] },
+        "analyzedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "gap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "reason", "severity"],
+      "properties": {
+        "path": { "type": "string" },
+        "reason": { "enum": ["password_protected", "too_large", "archive_limits", "unsupported_format", "access_denied", "vt_unknown", "vt_quota_exhausted", "vt_engine_gaps", "removed_during_scan"] },
+        "severity": { "enum": ["low", "medium", "high"] },
+        "engine": { "enum": ["clamav", "defender", "virustotal", "static", null] },
+        "detail": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

@@ -1,0 +1,182 @@
+# Architecture
+
+How Vetto is built and why. What it does is in [specification.md](specification.md). Decisions are numbered (D1…) and referenced from code comments; read the relevant decision before changing a subsystem.
+
+## Overview
+
+```
+┌──────────────────────────────── user's PC (no server) ────────────────────────────────┐
+│                                                                                        │
+│   vetto.exe (CLI, clap)            Vetto.exe (Tauri 2 app)                             │
+│        │                           Rust commands/events  ◀──▶  React + TS UI (WebView2) │
+│        └──────────────┬────────────────────┘                                           │
+│                       ▼                                                                │
+│               vetto-core (Rust library)                                                │
+│   inventory ─▶ dedup/priority ─▶ engines (parallel) ─▶ verdict ─▶ report (JSON)        │
+│                                   │        │        │                                  │
+│                         clamscan.exe  MpCmdRun.exe  HTTPS GET /files/{sha256}          │
+│                         (bundled)     (Windows)     (user's own key) ──▶ VirusTotal    │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+## Decisions
+
+### D1. One core, two thin front-ends
+
+**Decision:** all rules, engines, verdicts, cache and reports live in the `vetto-core` crate. `vetto-cli` and the Tauri app only call it and render its `ScanReport`. The core knows nothing about either.
+
+**Why:** the UI and the CLI must give the same verdict for the same input. A parity test runs both paths over the same fixtures and compares the JSON.
+
+### D2. Rust core, Tauri 2 UI
+
+**Decision:** Rust for the core and the CLI; Tauri 2 with React, TypeScript and WebView2 for the app (decided 2026-12-21).
+
+| Alternative | Why not |
+|---|---|
+| AutoHotkey (like Clickly) | Fine for an auto clicker, weak for a CLI, parallel processes, hashing huge files and parsing PE files |
+| .NET / WPF | Good on Windows, harder to port to Linux, and the UI stack would differ from Clickly's React |
+| Electron | Ships a whole Chromium; Tauri reuses WebView2 |
+
+### D3. Two kinds of problem: gap and system error
+
+**Decision:** `vetto_core::error` defines `Gap` (the file's fault: continue and record) and `SystemError` (stop everything). Classification is an exhaustive `match` over closed enums; any error not explicitly mapped to a `Gap` becomes `SystemError::Internal`. The full list is [error-policy.md](error-policy.md).
+
+**Enforced by:** Clippy `unwrap_used`/`expect_used` denied outside tests; no `.ok()`/`unwrap_or_default()` on engine results (review checklist); a test per error path.
+
+### D4. Engines as separate processes, behind one trait
+
+**Decision:** each engine implements
+
+```rust
+trait Engine {
+    fn id(&self) -> EngineId;
+    async fn scan(&self, batch: &[FileRef], cancel: &CancellationToken) -> Result<EngineOutput, SystemError>;
+}
+```
+
+`EngineOutput` holds per-file detections and gaps. Adapters:
+
+- **ClamAV:** bundled `clamscan.exe` with `--alert-exceeds-max --no-summary --stdout`, database in `%LOCALAPPDATA%\Vetto\clamav\db`, updated only by bundled FreshClam with Vetto's own `freshclam.conf`. Exit codes 0/1/2 are mapped, never passed through. Runs as a separate process, which also keeps the GPLv2 boundary clear.
+- **Defender:** `%ProgramFiles%\Windows Defender\MpCmdRun.exe -Scan -ScanType 3 -File <path> -DisableRemediation`. Works without admin (spike below). Exit `2` is ambiguous: the adapter parses the threat block vs `CmdTool: Failed with hr = 0x…`.
+- **VirusTotal:** see D6.
+
+Processes are started with an argument vector (never a shell line) and assigned to a Windows **Job Object** with `KILL_ON_JOB_CLOSE`, so cancelling or crashing ends every child. Each run has a timeout.
+
+Static analysis (file type by content, PE parsing with `goblin`, Authenticode via `WinVerifyTrust`, protector detection) is not an engine; it produces `static` reasons.
+
+### D5. Fixed, versioned verdict rules
+
+**Decision:** the verdict is computed by deterministic rules in `vetto_core::verdict`, with every threshold in `verdict/rules.rs` mirroring [verdict-rules.md](verdict-rules.md). Each report records `rulesVersion`. No AI, no 0–100 score.
+
+### D6. VirusTotal by hash only, with a queue
+
+**Decision:** the only file endpoint the client can call is `GET /api/v3/files/{sha256}` (plus `behaviour_summary` and relationships for already-flagged files, only if quota allows). There is no upload code at all; a test fails if the client builds any other request.
+
+- **Queue:** token bucket of 4 requests/minute, ordered by the composite priority (D8). Before the scan and between batches, `GET /users/{key}/overall_quotas` (free) gives the real remaining quota, warns before it runs out and tells a per-minute `429` from a daily one.
+- **Cache:** `%LOCALAPPDATA%\Vetto\cache\vt.sqlite`, keyed by SHA-256, storing the raw response and its date. Reuse within 24 h; older results are shown with their analysis date.
+- **Retries:** exactly as in the error policy table. Every attempt goes into the report.
+- **Key:** Windows Credential Manager (`keyring` crate) for the app and the CLI; `VT_API_KEY` overrides in the CLI. Never in a log, an argument or a report. The quota URL contains the key and is never logged.
+- **Missing fields** in a response are "no information", never an error and never a signal.
+
+### D7. Concurrency and cancellation
+
+**Decision:** `tokio` runtime. The pipeline is a set of stages connected by bounded channels; ClamAV and Defender run in parallel on local files while the VirusTotal queue drains. A single `CancellationToken` reaches every stage; the first `SystemError` cancels it. Progress events (`ScanEvent`) go to the UI as Tauri events and to stderr in the CLI.
+
+### D8. Inventory, dedup and priority
+
+**Decision:** walk with `walkdir` using `\\?\` long paths; detect type by magic bytes (`infer` + PE check); hash with SHA-256 in streaming 1 MiB chunks; group paths by hash. Priority: invalid or missing signature → system DLL name out of place → Steam DLLs → other executables and scripts → large data files.
+
+### D9. Reports
+
+**Decision:** one JSON file per scan in `%LOCALAPPDATA%\Vetto\reports\`, written atomically (`.tmp` + rename), always (completed, error, cancelled), no expiry. Schema in [report-schema.json](report-schema.json), validated in tests. The UI's history and `vetto report` read the same files.
+
+### D10. Platform layer
+
+**Decision:** everything Windows-specific goes through `vetto_core::platform::Platform`: Defender adapter, Authenticode check, Job Objects, credential storage, app-data folders, long-path handling. v1 ships only `WindowsPlatform`; a `LinuxPlatform` can be added without touching rules or engines.
+
+### D11. Installer, channels and updates
+
+**Decision:** Tauri's **NSIS bundler in `currentUser` mode** (per-user, no admin), bundling ClamAV and `vetto.exe`. This replaces Clickly's custom AHK installer (D11 there): Tauri already gives per-user install, an uninstall entry, and an updater.
+
+| | Stable | Dev |
+|---|---|---|
+| Branch | `main`, push with `feat`/`fix` | every push to `dev` |
+| Published as | release `vX.Y.Z`, latest | pre-release `vX.Y.Z-dev.N`, newest 5 kept |
+| Tauri identifier | `io.github.navesdev.vetto` | `io.github.navesdev.vetto.dev` |
+| Product name | Vetto | Vetto Dev |
+| Data folder | `%LOCALAPPDATA%\Vetto` | `%LOCALAPPDATA%\Vetto Dev` |
+
+- **Updates are manual** (unlike Clickly): "Check for updates" / `vetto update check`; install only after confirmation. Tauri updater plugin with signature verification; the private key lives only in GitHub secrets. Each release also lists the installer's SHA-256.
+- **Promotion:** PR `dev → main`, merge commit only, after human approval. release-please on `main` bumps versions and writes `CHANGELOG.md`. Same process as Clickly D12, with `dev` instead of `test`.
+
+### D12. Language and UI structure
+
+**Decision:** code, comments, commits and docs in English; UI in English and Brazilian Portuguese. The UI follows Clickly's D10: by feature (`ui/src/features/<name>/` with `index.ts`, `components/`, `hooks/`, `__tests__/`), `shared/` never imports features, components never call the bridge directly, and a mock core lets the UI run in a browser and in tests.
+
+## Folder structure
+
+```
+crates/
+  vetto-core/
+    src/
+      lib.rs
+      error.rs          D3: Gap, SystemError, classification
+      report.rs         D9: ScanReport and friends (serde), mirrors report-schema.json
+      verdict/          D5: rules.rs (constants), labels.rs (categories, groups), mod.rs
+      inventory/        D8: walk, file type, hash, dedup, priority
+      engines/          D4: mod.rs (trait), clamav.rs, defender.rs, virustotal/ (client, queue, cache)
+      analysis/         static signals: extension, PE, signature, protectors
+      archive/          extraction with limits
+      platform/         D10: mod.rs (trait), windows.rs
+      pipeline.rs       D7: stages, cancellation, events
+  vetto-cli/            binary `vetto`
+app/
+  src-tauri/            Tauri 2 shell (commands, events, updater)
+ui/                     React + TS + Vite (D12)
+docs/
+  architecture.md  specification.md  verdict-rules.md  error-policy.md  report-schema.json
+  mockup/               navigable mockup, approved before UI code
+tests/
+  fixtures/virustotal/  recorded API responses (never malware binaries)
+build/                  scripts for bundling ClamAV and release notes
+.github/workflows/      ci.yml, dev-release.yml, release.yml, promote-notes.yml
+```
+
+## Spike results
+
+### Defender without admin (2026-12-21)
+
+Run on Windows 11 Pro, non-elevated PowerShell:
+
+| Case | Exit | Output |
+|---|---|---|
+| Benign file | `0` | `… found no threats.` |
+| EICAR test file | `2` | `found 1 threats.` + `LIST OF DETECTED THREATS` block with `Threat : Virus:DOS/EICAR_Test_File` |
+| Missing file | `2` | `CmdTool: Failed with hr = 0x80070002` |
+| Folder with accents and spaces | `0` | Works; **stdout prints the path in the OEM code page** (`ação` → `a��o`) |
+
+Conclusions:
+- `MpCmdRun` scans without admin; no elevation needed for v1 (to recheck on Windows 10).
+- Exit `2` means both "threat" and "failure": parse the output, as the briefing warned.
+- Never take paths from Defender's stdout; map results back to the path Vetto passed. Decode stdout with the OEM code page.
+- `-DisableRemediation` left the file in place, but **real-time protection removed EICAR shortly after** (the file was gone when cleanup ran). Tests that use EICAR must expect `removed_during_scan`, and EICAR must be generated at test time, never committed.
+
+### Still to run
+
+1. Portable ClamAV on Windows: `clamscan` vs `clamd` speed on a large folder; FreshClam with Vetto's own config and database folder. Needs the official ClamAV Windows ZIP.
+2. VirusTotal queue: 67 hashes at 4/min; `overall_quotas`; persistent `429`.
+3. Tauri NSIS `currentUser` + signed updater + two channels side by side.
+4. Paths longer than 260 characters through every engine.
+5. Defender without admin on Windows 10.
+
+## Risks
+
+| Risk | Mitigation |
+|---|---|
+| Smart App Control blocks the unsigned installer | Document it; publish SHA-256; consider a code signing certificate later |
+| Defender needs admin on some setups | Detect `defender_unavailable`; elevate only that step if a future spike demands it |
+| VirusTotal quota (500/day) does not cover big folders | Priority, cache, visible `quota_exhausted` gaps |
+| ClamAV is slow on huge files | Executables first; limits become gaps |
+| Free key lacks some fields | Missing field = no information |
+| A crack also carries malware | Crack is never a green signal (verdict-rules) |
+| Real-time protection removes a file mid-scan | `removed_during_scan` is a result, not a failure |

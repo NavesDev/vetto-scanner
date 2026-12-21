@@ -1,0 +1,53 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Vetto is a Windows file checker: a **Rust core** (`crates/vetto-core`) used by a **CLI** (`crates/vetto-cli`, binary `vetto`) and a **Tauri 2 app** (`app/src-tauri` + React/TS UI in `ui/`). What it does: [docs/specification.md](docs/specification.md). How and why: [docs/architecture.md](docs/architecture.md) (decisions D1–D12, referenced from code comments). Verdict thresholds: [docs/verdict-rules.md](docs/verdict-rules.md). Errors: [docs/error-policy.md](docs/error-policy.md).
+
+## Fixed rules (never break)
+
+- Never run the file being checked.
+- Never upload a file to VirusTotal. Only `GET /files/{sha256}` (D6).
+- Never move, delete or quarantine. Never disable Defender or add exclusions.
+- A system error stops the scan (D3). Anything not listed as a gap in `error-policy.md` is a system error.
+- Never say "safe". A failure or a skipped file is _Inconclusive_, never _Nothing found_.
+- No empty error handling, no `unwrap_or_default()`/`.ok()` on engine results, no silent retries. Every error path has a test.
+- File names and contents are untrusted: pass paths as process arguments, never build shell lines; escape them in JSON and terminal output.
+- Never commit malware. Use EICAR generated at test time; Defender may remove it (`removed_during_scan`).
+- Never log the VirusTotal key or the quota URL (it contains the key).
+
+## Branch and release workflow
+
+- Work on a feature branch (`feat/...`, `fix/...`) or on `dev`. Landing on `dev` publishes a pre-release `vX.Y.Z-dev.N` (Vetto Dev, installs side by side).
+- `dev` goes to `main` only after a human approves, through a PR merged with **a merge commit** (no squash or rebase on `main`). Never push or merge to `main` without that approval.
+- Every push to `main` with `feat`/`fix` ships a stable release through release-please.
+- Conventional Commits (`feat:` minor, `fix:` patch, `feat!:` major). Commit subjects become release notes: write them for users. Don't edit versions by hand.
+- Everything in the repo is in English. UI strings go in `ui/src/shared/i18n/en.json` and `pt-BR.json`.
+
+## Commands
+
+```powershell
+cargo build --workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all --check
+cargo run -p vetto-cli -- scan <path> --json
+```
+
+UI and app commands will be added with the UI (after the mockup is approved).
+
+## Architecture in short
+
+- **Core is the source of truth** (D1). CLI and app only render `ScanReport`. No rules in React or in the CLI.
+- **Gap vs SystemError** (D3) in `vetto-core/src/error.rs`, exhaustive matches.
+- **Engines** (D4) behind `trait Engine`; external processes in a Job Object so cancel kills them.
+- **Verdict** (D5) is deterministic; thresholds only in `verdict/rules.rs` + `docs/verdict-rules.md`, kept in sync by a test. Changing one means bumping `RULES_VERSION`.
+- **Report** (D9) always written, also on error and cancel; must validate against `docs/report-schema.json`.
+- **Platform** (D10): Windows specifics behind a trait for a later Linux port.
+
+## Gotchas
+
+- `MpCmdRun.exe` exit `2` means both "threat found" and "failed": parse stdout. Its stdout uses the OEM code page; never read paths back from it.
+- ClamAV skips files above `--max-filesize` and calls them clean unless `--alert-exceeds-max` is set: always set it; `Heuristics.Limits.Exceeded` is a gap, not a detection.
+- `LNK1104` when linking from a deeply nested checkout means the 260-character path limit: set `CARGO_TARGET_DIR` to a short folder.
+- VirusTotal sends the same `429` for per-minute and daily quota; see the error policy.
