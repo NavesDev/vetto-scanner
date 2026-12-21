@@ -1,0 +1,18 @@
+[package]
+name = "vetto-cli"
+description = "The `vetto` command line (D1)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "vetto"
+path = "src/main.rs"
+
+[dependencies]
+vetto-core = { path = "../vetto-core" }
+clap.workspace = true
+
+[lints]
+workspace = true
