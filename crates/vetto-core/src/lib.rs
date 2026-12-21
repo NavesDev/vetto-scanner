@@ -1,6 +1,7 @@
 //! Vetto core (D1): rules, engines, verdicts, cache and reports.
 //! Knows nothing about the CLI or the app. See `docs/architecture.md`.
 
+pub mod engines;
 pub mod error;
 pub mod inventory;
 pub mod report;

@@ -1,0 +1,537 @@
+//! D4: ClamAV adapter. Runs the bundled `clamscan.exe` on batches of files and
+//! reads its answer line by line. ClamAV's exit codes (0 clean, 1 found,
+//! 2 error) are checked against the lines, never passed through.
+//!
+//! Behaviour verified against ClamAV 1.5.5 on 2026-12-21 (architecture.md,
+//! "Spike results"): output is UTF-8 with CRLF, paths are echoed exactly as
+//! passed, a file over the limit prints `Heuristics.Limits.Exceeded.* FOUND`
+//! plus `Virus(es) detected ERROR` and exit 2, and loading the official
+//! database takes about 20 s, so files go in batches.
+
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use super::process::{self, ProcessOutput};
+use super::{EngineOutput, FileOutcome};
+use crate::error::{EngineId, GapReason, Interrupt, SystemError, SystemErrorCode};
+
+/// Keeps each command line well under Windows' 32 767-character limit.
+const MAX_ARGS_CHARS: usize = 24_000;
+/// Paths at least this long are passed with the `\\?\` prefix.
+const VERBATIM_FROM: usize = 240;
+
+#[derive(Debug, Clone)]
+pub struct ClamavConfig {
+    pub clamscan: PathBuf,
+    pub database: PathBuf,
+    /// Passed as `--max-filesize` and `--max-scansize`, in MiB.
+    pub max_size_mib: u32,
+    /// Per batch, including the database load.
+    pub timeout: Duration,
+}
+
+impl ClamavConfig {
+    pub fn new(clamscan: PathBuf, database: PathBuf) -> Self {
+        Self {
+            clamscan,
+            database,
+            max_size_mib: 2000,
+            timeout: Duration::from_secs(30 * 60),
+        }
+    }
+}
+
+fn unexpected(msg: impl Into<String>) -> SystemError {
+    SystemError::new(SystemErrorCode::EngineUnexpectedOutput, msg).with_engine(EngineId::Clamav)
+}
+
+/// The string handed to `clamscan` for a path: verbatim (`\\?\`) when long.
+pub fn arg_path(path: &Path) -> String {
+    let s = path.to_string_lossy().into_owned();
+    if s.len() < VERBATIM_FROM || s.starts_with(r"\\?\") {
+        return s;
+    }
+    match s.strip_prefix(r"\\") {
+        Some(unc) => format!(r"\\?\UNC\{unc}"),
+        None if s.as_bytes().get(1) == Some(&b':') => format!(r"\\?\{s}"),
+        None => s,
+    }
+}
+
+fn base_args(cfg: &ClamavConfig) -> Vec<OsString> {
+    vec![
+        format!("--database={}", cfg.database.display()).into(),
+        "--no-summary".into(),
+        "--alert-exceeds-max=yes".into(),
+        "--alert-encrypted=yes".into(),
+        format!("--max-filesize={}M", cfg.max_size_mib).into(),
+        format!("--max-scansize={}M", cfg.max_size_mib).into(),
+    ]
+}
+
+/// Splits files into batches whose command line stays under the limit.
+fn batches(files: &[PathBuf]) -> Vec<&[PathBuf]> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut len = 0;
+    for (i, f) in files.iter().enumerate() {
+        let n = arg_path(f).len() + 3;
+        if i > start && len + n > MAX_ARGS_CHARS {
+            out.push(&files[start..i]);
+            start = i;
+            len = 0;
+        }
+        len += n;
+    }
+    if start < files.len() {
+        out.push(&files[start..]);
+    }
+    out
+}
+
+fn rank(o: &FileOutcome) -> u8 {
+    match o {
+        FileOutcome::Clean => 1,
+        FileOutcome::Gap { .. } => 2,
+        FileOutcome::Detected { .. } => 3,
+    }
+}
+
+fn set(results: &mut BTreeMap<PathBuf, FileOutcome>, path: &Path, o: FileOutcome) {
+    match results.get(path) {
+        Some(old) if rank(old) >= rank(&o) => {}
+        _ => {
+            results.insert(path.to_path_buf(), o);
+        }
+    }
+}
+
+fn gap(reason: GapReason, detail: &str) -> FileOutcome {
+    FileOutcome::Gap {
+        reason,
+        detail: format!("clamav: {detail}"),
+    }
+}
+
+/// Classifies a `FOUND` label.
+fn found(label: &str) -> Result<FileOutcome, SystemError> {
+    if let Some(kind) = label.strip_prefix("Heuristics.Limits.Exceeded.") {
+        return match kind {
+            "MaxFileSize" | "MaxScanSize" | "MaxScanTime" => Ok(gap(GapReason::TooLarge, label)),
+            "MaxFiles" | "MaxRecursion" | "MaxEmbeddedPE" | "MaxHTMLNormalize"
+            | "MaxHTMLNoTags" | "MaxScriptNormalize" | "MaxZipTypeRcg" | "MaxPartitions"
+            | "MaxIconsPE" | "MaxRecHWP3" | "PCREMatchLimit" | "PCRERecMatchLimit"
+            | "MaxRegexTimeout" => Ok(gap(GapReason::ArchiveLimits, label)),
+            _ => Err(unexpected(format!("unknown limit label: {label}"))),
+        };
+    }
+    if label.starts_with("Heuristics.Encrypted.") {
+        return Ok(gap(GapReason::PasswordProtected, label));
+    }
+    if label.is_empty() || label.contains(char::is_control) {
+        return Err(unexpected("empty or malformed detection label"));
+    }
+    Ok(FileOutcome::Detected {
+        label: label.to_owned(),
+    })
+}
+
+/// Reads one batch's output. `files` are the paths given on the command line.
+pub fn parse(files: &[PathBuf], out: &ProcessOutput) -> Result<EngineOutput, SystemError> {
+    let shown: Vec<(String, &PathBuf)> = files.iter().map(|f| (arg_path(f), f)).collect();
+    // Longest first, so `C:\a.dll` does not match a line about `C:\a.dll.bak`.
+    let mut by_len = shown.clone();
+    by_len.sort_by_key(|(s, _)| std::cmp::Reverse(s.len()));
+    let lookup = |line: &str| -> Option<(&PathBuf, String)> {
+        by_len.iter().find_map(|(s, p)| {
+            line.strip_prefix(s.as_str())?
+                .strip_prefix(": ")
+                .map(|rest| (*p, rest.to_owned()))
+        })
+    };
+
+    let mut results = BTreeMap::new();
+    let mut database_error: Option<String> = None;
+    let mut general_error: Option<String> = None;
+    // Any `FOUND` line, including heuristic alerts that become gaps.
+    let mut found_line = false;
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    for raw in stdout.lines().chain(stderr.lines()) {
+        let line = raw.trim_end_matches('\r');
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(msg) = line.strip_prefix("LibClamAV Error: ") {
+            if msg.starts_with("cl_load") || msg.contains("database") || msg.contains("Database") {
+                database_error.get_or_insert_with(|| msg.to_owned());
+            }
+            // Other library errors are about a file's content; that file's own
+            // line (or its absence) decides.
+            continue;
+        }
+        if line.starts_with("LibClamAV Warning: ") {
+            continue;
+        }
+        if let Some(msg) = line.strip_prefix("WARNING: ") {
+            if let Some(rest) = msg.strip_prefix("Can't open file ") {
+                match lookup(rest) {
+                    Some((p, why)) if why.contains("Permission denied") => {
+                        set(&mut results, p, gap(GapReason::AccessDenied, &why))
+                    }
+                    Some((p, _)) => set(&mut results, p, gap(GapReason::RemovedDuringScan, msg)),
+                    None => {
+                        general_error.get_or_insert_with(|| msg.to_owned());
+                    }
+                }
+                continue;
+            }
+            match lookup(msg) {
+                Some((p, why)) if why == "Can't access file" => {
+                    set(&mut results, p, gap(GapReason::RemovedDuringScan, &why))
+                }
+                Some((_, why)) => return Err(unexpected(format!("unknown warning: {why}"))),
+                None => {
+                    general_error.get_or_insert_with(|| msg.to_owned());
+                }
+            }
+            continue;
+        }
+        if let Some(msg) = line.strip_prefix("ERROR: ") {
+            general_error.get_or_insert_with(|| msg.to_owned());
+            continue;
+        }
+        let Some((path, rest)) = lookup(line) else {
+            return Err(unexpected(format!("unrecognised line: {line}")));
+        };
+        if rest == "OK" {
+            set(&mut results, path, FileOutcome::Clean);
+        } else if let Some(label) = rest.strip_suffix(" FOUND") {
+            found_line = true;
+            let o = found(label)?;
+            set(&mut results, path, o);
+        } else if rest == "Virus(es) detected ERROR" {
+            if !results.contains_key(path) {
+                return Err(unexpected("error line without a detection"));
+            }
+        } else if rest == "No such file or directory" {
+            set(&mut results, path, gap(GapReason::RemovedDuringScan, &rest));
+        } else if rest.ends_with(" ERROR")
+            && (rest.contains("Access denied") || rest.contains("Permission denied"))
+        {
+            set(&mut results, path, gap(GapReason::AccessDenied, &rest));
+        } else {
+            return Err(unexpected(format!("unknown result: {rest}")));
+        }
+    }
+
+    if let Some(msg) = database_error {
+        return Err(
+            SystemError::new(SystemErrorCode::ClamavDatabaseInvalid, msg)
+                .with_engine(EngineId::Clamav),
+        );
+    }
+    if let Some(msg) = general_error {
+        return Err(unexpected(format!("clamscan error: {msg}")));
+    }
+
+    let gaps = results
+        .values()
+        .any(|o| matches!(o, FileOutcome::Gap { .. }));
+    match out.code {
+        Some(0) if found_line || gaps => return Err(unexpected("exit 0 with findings")),
+        Some(1) if !found_line => return Err(unexpected("exit 1 without a FOUND line")),
+        Some(2) if !gaps => return Err(unexpected("exit 2 without a reported problem")),
+        Some(0..=2) => {}
+        other => {
+            return Err(SystemError::new(
+                SystemErrorCode::EngineCrashed,
+                format!("clamscan exit code {other:?}"),
+            )
+            .with_engine(EngineId::Clamav));
+        }
+    }
+
+    if let Some(missing) = files.iter().find(|f| !results.contains_key(*f)) {
+        return Err(unexpected(format!("no result for {}", missing.display())));
+    }
+    Ok(EngineOutput { results })
+}
+
+/// Scans `files` (absolute paths of regular files) in batches.
+pub fn scan(
+    cfg: &ClamavConfig,
+    files: &[PathBuf],
+    cancel: &AtomicBool,
+) -> Result<EngineOutput, Interrupt> {
+    if !cfg.database.is_dir() {
+        return Err(SystemError::new(
+            SystemErrorCode::ClamavDatabaseInvalid,
+            "database folder missing",
+        )
+        .with_engine(EngineId::Clamav)
+        .with_path(cfg.database.to_string_lossy())
+        .into());
+    }
+    let mut all = EngineOutput::default();
+    for batch in batches(files) {
+        let mut args = base_args(cfg);
+        for f in batch {
+            if !f.is_absolute() {
+                return Err(SystemError::new(
+                    SystemErrorCode::Internal,
+                    "relative path given to clamav",
+                )
+                .into());
+            }
+            args.push(arg_path(f).into());
+        }
+        let out = process::run(EngineId::Clamav, &cfg.clamscan, &args, cfg.timeout, cancel)?;
+        all.results.extend(parse(batch, &out)?.results);
+    }
+    Ok(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(s: &str) -> PathBuf {
+        PathBuf::from(s)
+    }
+
+    fn out(code: i32, stdout: &str, stderr: &str) -> ProcessOutput {
+        ProcessOutput {
+            code: Some(code),
+            stdout: stdout.replace('\n', "\r\n").into_bytes(),
+            stderr: stderr.replace('\n', "\r\n").into_bytes(),
+        }
+    }
+
+    fn outcome(r: &EngineOutput, path: &str) -> FileOutcome {
+        r.results[&p(path)].clone()
+    }
+
+    #[test]
+    fn clean_and_detected() {
+        let files = [p(r"C:\t\a.bin"), p(r"C:\t\b.txt")];
+        let r = parse(
+            &files,
+            &out(
+                1,
+                "C:\\t\\a.bin: Win.Trojan.Agent-1 FOUND\nC:\\t\\b.txt: OK\n",
+                "",
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            outcome(&r, r"C:\t\a.bin"),
+            FileOutcome::Detected {
+                label: "Win.Trojan.Agent-1".into()
+            }
+        );
+        assert_eq!(outcome(&r, r"C:\t\b.txt"), FileOutcome::Clean);
+    }
+
+    #[test]
+    fn over_the_limit_is_a_gap_not_a_detection() {
+        // Real ClamAV 1.5.5 output for a 3 MB file with a 1 MB limit.
+        let files = [p(r"C:\t\benign.txt"), p(r"C:\t\big.bin")];
+        let r = parse(
+            &files,
+            &out(2, "C:\\t\\benign.txt: OK\nC:\\t\\big.bin: Heuristics.Limits.Exceeded.MaxFileSize FOUND\nC:\\t\\big.bin: Virus(es) detected ERROR\n", ""),
+        )
+        .unwrap();
+        assert!(matches!(
+            outcome(&r, r"C:\t\big.bin"),
+            FileOutcome::Gap {
+                reason: GapReason::TooLarge,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn encrypted_archive_is_password_protected() {
+        // Heuristic alerts may come with exit 1 or, like limits, with exit 2.
+        let files = [p(r"C:\t\x.zip")];
+        for o in [
+            out(1, "C:\\t\\x.zip: Heuristics.Encrypted.Zip FOUND\n", ""),
+            out(
+                2,
+                "C:\\t\\x.zip: Heuristics.Encrypted.Zip FOUND\nC:\\t\\x.zip: Virus(es) detected ERROR\n",
+                "",
+            ),
+        ] {
+            let r = parse(&files, &o).unwrap();
+            assert!(matches!(
+                outcome(&r, r"C:\t\x.zip"),
+                FileOutcome::Gap {
+                    reason: GapReason::PasswordProtected,
+                    ..
+                }
+            ));
+        }
+    }
+
+    #[test]
+    fn permission_denied_is_a_gap() {
+        // Real output for a file with a deny-read ACL.
+        let files = [p(r"C:\t\locked.txt")];
+        let r = parse(
+            &files,
+            &out(2, "", "LibClamAV Warning: Can't open file C:\\t\\locked.txt: 5\nWARNING: Can't open file C:\\t\\locked.txt: Permission denied\n"),
+        )
+        .unwrap();
+        assert!(matches!(
+            outcome(&r, r"C:\t\locked.txt"),
+            FileOutcome::Gap {
+                reason: GapReason::AccessDenied,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn vanished_file_is_a_gap() {
+        // Real output for a file removed before clamscan opened it.
+        let files = [p(r"C:\t\nope.bin")];
+        let r = parse(&files, &out(2, "", "C:\\t\\nope.bin: No such file or directory\nWARNING: C:\\t\\nope.bin: Can't access file\n")).unwrap();
+        assert!(matches!(
+            outcome(&r, r"C:\t\nope.bin"),
+            FileOutcome::Gap {
+                reason: GapReason::RemovedDuringScan,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn broken_database_stops_the_scan() {
+        // Real output with a missing database folder.
+        let files = [p(r"C:\t\benign.txt")];
+        let e = parse(&files, &out(2, "", "LibClamAV Error: cl_load: No such file or directory: C:\\t\\nodb\nERROR: Can't get file status\n")).unwrap_err();
+        assert_eq!(e.code, SystemErrorCode::ClamavDatabaseInvalid);
+    }
+
+    #[test]
+    fn a_file_without_a_result_stops_the_scan() {
+        let files = [p(r"C:\t\a"), p(r"C:\t\b")];
+        let e = parse(&files, &out(0, "C:\\t\\a: OK\n", "")).unwrap_err();
+        assert_eq!(e.code, SystemErrorCode::EngineUnexpectedOutput);
+    }
+
+    #[test]
+    fn unknown_lines_stop_the_scan() {
+        let files = [p(r"C:\t\a")];
+        let e = parse(&files, &out(0, "C:\\t\\a: OK\nsomething new\n", "")).unwrap_err();
+        assert_eq!(e.code, SystemErrorCode::EngineUnexpectedOutput);
+        let e = parse(&files, &out(2, "C:\\t\\a: Weird thing ERROR\n", "")).unwrap_err();
+        assert_eq!(e.code, SystemErrorCode::EngineUnexpectedOutput);
+        let e = parse(
+            &files,
+            &out(
+                2,
+                "C:\\t\\a: Heuristics.Limits.Exceeded.SomethingNew FOUND\n",
+                "",
+            ),
+        )
+        .unwrap_err();
+        assert_eq!(e.code, SystemErrorCode::EngineUnexpectedOutput);
+    }
+
+    #[test]
+    fn exit_code_must_agree_with_the_lines() {
+        let files = [p(r"C:\t\a")];
+        assert!(
+            parse(&files, &out(1, "C:\\t\\a: OK\n", "")).is_err(),
+            "exit 1 but clean"
+        );
+        assert!(
+            parse(&files, &out(0, "C:\\t\\a: X FOUND\n", "")).is_err(),
+            "exit 0 but found"
+        );
+        assert!(
+            parse(&files, &out(2, "C:\\t\\a: OK\n", "")).is_err(),
+            "exit 2 but nothing wrong"
+        );
+    }
+
+    #[test]
+    fn crash_exit_code_is_engine_crashed() {
+        let files = [p(r"C:\t\a")];
+        let e = parse(&files, &out(-1073741819, "", "")).unwrap_err();
+        assert_eq!(e.code, SystemErrorCode::EngineCrashed);
+        let none = ProcessOutput {
+            code: None,
+            stdout: vec![],
+            stderr: vec![],
+        };
+        assert_eq!(
+            parse(&files, &none).unwrap_err().code,
+            SystemErrorCode::EngineCrashed
+        );
+    }
+
+    #[test]
+    fn similar_paths_are_not_confused() {
+        let files = [p(r"C:\t\a.dll"), p(r"C:\t\a.dll.bak")];
+        let r = parse(
+            &files,
+            &out(1, "C:\\t\\a.dll.bak: X FOUND\nC:\\t\\a.dll: OK\n", ""),
+        )
+        .unwrap();
+        assert_eq!(outcome(&r, r"C:\t\a.dll"), FileOutcome::Clean);
+        assert!(matches!(
+            outcome(&r, r"C:\t\a.dll.bak"),
+            FileOutcome::Detected { .. }
+        ));
+    }
+
+    #[test]
+    fn hostile_name_with_separator_is_matched_exactly() {
+        let name = r"C:\t\evil.txt: X FOUND";
+        let files = [p(name)];
+        let r = parse(&files, &out(0, &format!("{name}: OK\n"), "")).unwrap();
+        assert_eq!(outcome(&r, name), FileOutcome::Clean);
+    }
+
+    #[test]
+    fn long_paths_go_verbatim_and_are_mapped_back() {
+        let long = format!(r"C:\{}\x.exe", "d".repeat(260));
+        assert!(arg_path(Path::new(&long)).starts_with(r"\\?\C:\"));
+        assert_eq!(arg_path(Path::new(r"\\srv\share\a")), r"\\srv\share\a");
+        let unc = format!(r"\\srv\share\{}", "d".repeat(260));
+        assert!(arg_path(Path::new(&unc)).starts_with(r"\\?\UNC\srv\share\"));
+        let files = [p(&long)];
+        let line = format!(r"\\?\{long}: OK");
+        let r = parse(&files, &out(0, &line, "")).unwrap();
+        assert_eq!(outcome(&r, &long), FileOutcome::Clean);
+    }
+
+    #[test]
+    fn batches_respect_the_command_line_limit() {
+        let files: Vec<PathBuf> = (0..500)
+            .map(|i| p(&format!(r"C:\{}\{i}.dll", "x".repeat(200))))
+            .collect();
+        let b = batches(&files);
+        assert!(b.len() > 1);
+        assert_eq!(b.iter().map(|x| x.len()).sum::<usize>(), 500);
+        for batch in b {
+            assert!(batch.iter().map(|f| arg_path(f).len() + 3).sum::<usize>() <= MAX_ARGS_CHARS);
+        }
+    }
+
+    #[test]
+    fn missing_database_folder_stops_before_running() {
+        let cfg = ClamavConfig::new(p(r"C:\nope\clamscan.exe"), p(r"C:\nope\db"));
+        let r = scan(&cfg, &[p(r"C:\t\a")], &AtomicBool::new(false));
+        assert!(
+            matches!(r, Err(Interrupt::Failed(e)) if e.code == SystemErrorCode::ClamavDatabaseInvalid)
+        );
+    }
+}

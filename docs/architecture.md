@@ -56,7 +56,7 @@ trait Engine {
 
 `EngineOutput` holds per-file detections and gaps. Adapters:
 
-- **ClamAV:** bundled `clamscan.exe` with `--alert-exceeds-max --no-summary --stdout`, database in `%LOCALAPPDATA%\Vetto\clamav\db`, updated only by bundled FreshClam with Vetto's own `freshclam.conf`. Exit codes 0/1/2 are mapped, never passed through. Runs as a separate process, which also keeps the GPLv2 boundary clear.
+- **ClamAV:** bundled `clamscan.exe` with `--no-summary --alert-exceeds-max=yes --alert-encrypted=yes --max-filesize --max-scansize` (2000 MiB by default), files in batches, database in `%LOCALAPPDATA%\Vetto\clamav\db`, updated only by bundled FreshClam with Vetto's own `freshclam.conf`. Exit codes 0/1/2 are mapped, never passed through. Runs as a separate process, which also keeps the GPLv2 boundary clear.
 - **Defender:** `%ProgramFiles%\Windows Defender\MpCmdRun.exe -Scan -ScanType 3 -File <path> -DisableRemediation`. Works without admin (spike below). Exit `2` is ambiguous: the adapter parses the threat block vs `CmdTool: Failed with hr = 0x…`.
 - **VirusTotal:** see D6.
 
@@ -163,9 +163,42 @@ Conclusions:
 - Never take paths from Defender's stdout; map results back to the path Vetto passed. Decode stdout with the OEM code page.
 - `-DisableRemediation` left the file in place, but **real-time protection removed EICAR shortly after** (the file was gone when cleanup ran). Tests that use EICAR must expect `removed_during_scan`, and EICAR must be generated at test time, never committed.
 
+### Portable ClamAV (2026-12-21)
+
+ClamAV 1.5.5, `clamav-1.5.5.win.x64.zip` from the Cisco-Talos GitHub release, checked against the published SHA-256.
+
+**Size.** The ZIP is 225.8 MB, almost all debug symbols (`.pdb`, 466 MB unpacked) and link libraries (`.lib`, 292 MB). Vetto bundles only what scanning and updating need, **70.9 MB**:
+
+```
+clamscan.exe  freshclam.exe  libclamav.dll  libfreshclam.dll  libclamunrar.dll  libclamunrar_iface.dll
+libclammspack.dll  libcrypto-3-x64.dll  libssl-3-x64.dll  libcurl.dll  libxml2.dll  pcre2-8.dll
+nghttp2.dll  libbz2.dll  json-c.dll  pthreadVC3.dll  msvcp140*.dll  vcruntime140*.dll  concrt140.dll
+certs\  COPYING\  COPYING.txt
+```
+
+**Database.** FreshClam with Vetto's own config (`DatabaseDirectory`, `DatabaseMirror database.clamav.net`) downloaded `main.cvd` 84.9 MB, `daily.cvd` 22.4 MB and `bytecode.cvd` 0.3 MB (~108 MB) in 20 s. It is downloaded on first run, not shipped in the installer.
+
+**Not Authenticode-signed.** `clamscan.exe` and the DLLs carry no Windows signature, so Smart App Control can block them like an unsigned Vetto. Integrity at build time comes from the release's SHA-256 (and its `.sig`).
+
+**Behaviour the adapter relies on** (`engines/clamav.rs`, tested against the real binary in `tests/clamav_real.rs`):
+
+| Case | Exit | Output |
+|---|---|---|
+| Clean | `0` | `<path>: OK` |
+| Detection | `1` | `<path>: <label> FOUND` |
+| Over `--max-filesize` with `--alert-exceeds-max` | `2` | `<path>: Heuristics.Limits.Exceeded.MaxFileSize FOUND` **and** `<path>: Virus(es) detected ERROR` |
+| No read permission | `2` | stderr `WARNING: Can't open file <path>: Permission denied` |
+| File gone | `2` | stderr `<path>: No such file or directory` + `WARNING: <path>: Can't access file` |
+| Database missing | `2` | stderr `LibClamAV Error: cl_load: …` + `ERROR: Can't get file status` |
+
+- Output is UTF-8 with CRLF; paths are echoed exactly as passed, including `\\?\` verbatim paths (used from 240 characters).
+- Loading the official database takes **~20 s per call**, so files go in batches (command line under 24 000 characters). `clamd` would avoid the reload; measure on a large folder before deciding.
+- Reading from stdin (`clamscan -`) writes a temporary file under `%TEMP%`; with EICAR, Defender removed it and ClamAV reported "Can't open file". Tests never use EICAR with ClamAV: a harmless file is detected through a test signature (`.hdb`) written at run time.
+- Real-binary tests run when `VETTO_CLAMAV_DIR` points at a folder with `clamscan.exe`; otherwise they are skipped with a note. CI does not have ClamAV yet.
+
 ### Still to run
 
-1. Portable ClamAV on Windows: `clamscan` vs `clamd` speed on a large folder; FreshClam with Vetto's own config and database folder. Needs the official ClamAV Windows ZIP.
+1. `clamscan` batches vs `clamd` on a large folder.
 2. VirusTotal queue: 67 hashes at 4/min; `overall_quotas`; persistent `429`.
 3. Tauri NSIS `currentUser` + signed updater + two channels side by side.
 4. Paths longer than 260 characters through every engine.

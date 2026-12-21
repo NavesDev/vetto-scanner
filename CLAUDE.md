@@ -32,6 +32,7 @@ cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 cargo run -p vetto-cli -- scan <path> --json
+$env:VETTO_CLAMAV_DIR = "C:\path\to\clamav"   # folder with clamscan.exe: enables tests/clamav_real.rs
 ```
 
 UI and app commands will be added with the UI (after the mockup is approved).
@@ -48,6 +49,7 @@ UI and app commands will be added with the UI (after the mockup is approved).
 ## Gotchas
 
 - `MpCmdRun.exe` exit `2` means both "threat found" and "failed": parse stdout. Its stdout uses the OEM code page; never read paths back from it.
+- Never pipe EICAR into `clamscan -`: it writes a temp file that Defender removes (and alerts on). ClamAV tests use a harmless file plus a `.hdb` test signature.
 - ClamAV skips files above `--max-filesize` and calls them clean unless `--alert-exceeds-max` is set: always set it; `Heuristics.Limits.Exceeded` is a gap, not a detection.
 - `LNK1104` when linking from a deeply nested checkout means the 260-character path limit: set `CARGO_TARGET_DIR` to a short folder.
 - VirusTotal sends the same `429` for per-minute and daily quota; see the error policy.
