@@ -113,6 +113,8 @@ Static analysis (file type by content, PE parsing with `goblin`, Authenticode vi
 
 **Decision:** code, comments, commits and docs in English; UI in English and Brazilian Portuguese. The UI follows Clickly's D10: by feature (`ui/src/features/<name>/` with `index.ts`, `components/`, `hooks/`, `__tests__/`), `shared/` never imports features, components never call the bridge directly, and a mock core lets the UI run in a browser and in tests.
 
+**Approved look (2026-12-21): variation A3 "Frosted"** in [mockup/index.html](mockup/index.html). Milky glass panels (`backdrop-filter: blur(40px)`, panel colour at ~72% opacity) over a soft pastel gradient, light and dark; centred layout with a segmented pill navigation at the top; the verdict shown as a large icon inside concentric rings with the colour only on the icon; Poppins, warm neutrals and `#2f6fd6`. The other variations stay in the mockup for reference only.
+
 ## Folder structure
 
 ```

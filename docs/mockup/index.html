@@ -143,7 +143,7 @@ code{font-family:"Cascadia Mono",Consolas,monospace;font-size:13px;overflow-wrap
 <div class="review" role="region" aria-label="Controles do mockup (não fazem parte do app)">
   <b>Vetto · mockup</b>
   <div class="grp" role="group" aria-label="Variação"><span>Variação</span>
-    <button data-var="a" aria-pressed="true">A1 · Vidro claro</button><button data-var="a2" aria-pressed="false">A2 · Aurora</button><button data-var="a3" aria-pressed="false">A3 · Fosco</button><button data-var="a4" aria-pressed="false">A4 · Fios</button></div>
+    <button data-var="a" aria-pressed="true">A1 · Vidro claro</button><button data-var="a2" aria-pressed="false">A2 · Aurora</button><button data-var="a3" aria-pressed="false">A3 · Fosco (aprovado)</button><button data-var="a4" aria-pressed="false">A4 · Fios</button></div>
   <div class="grp" role="group" aria-label="Tela"><span>Tela</span><span id="screenBtns" class="grp"></span></div>
   <div class="grp" role="group" aria-label="Tema"><button data-theme-btn="light" aria-pressed="true">Claro</button><button data-theme-btn="dark" aria-pressed="false">Escuro</button></div>
 </div>
@@ -271,7 +271,7 @@ const notes = {
     'Barra de navegação vertical flutuante só com ícones redondos, à esquerda: libera largura para a lista de arquivos.',
     'Veredito com brilho da própria cor e borda fina iluminada; borda superior clara nos painéis imita a luz batendo no vidro.',
     'Botão principal em degradê azul → violeta; é o único ponto de cor forte fora do veredito.']},
-  a3:{name:'A3 · Fosco', refs:[
+  a3:{name:'A3 · Fosco (aprovado em 21/12/2026)', refs:[
     'Painéis leitosos com blur forte (40 px) sobre degradê pastel: vidro jateado, menos transparente que o A1 e mais fácil de ler.',
     'Navegação em pílula segmentada centralizada no topo, com a aba ativa em azul.',
     'Veredito centralizado com o ícone dentro de anéis concêntricos, a cor fica só no ícone: menos alarmista, o texto carrega a mensagem.',
@@ -284,7 +284,7 @@ const notes = {
 };
 const common = ['Veredito sempre com ícone e texto, nunca só cor.','"Nada encontrado" usa lupa, não escudo verde: o Vetto nunca diz "seguro".','Lacunas ficam visíveis mesmo quando o veredito é outro.','Números do resultado composto são do caso real de 21/12/2026; o simples é inventado.'];
 
-let st = {v:'a', s:'composite'};
+let st = {v:'a3', s:'composite'};
 let raf = 0;
 function startStrands(cv){
   cancelAnimationFrame(raf);

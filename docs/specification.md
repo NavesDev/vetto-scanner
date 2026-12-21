@@ -108,7 +108,7 @@ vetto config clear-key
 
 ## 5. Desktop app
 
-Approved mockup required before UI code (see [mockup/](mockup/)).
+Look approved on 2026-12-21: variation **A3 "Frosted"** of the [mockup](mockup/index.html) (see architecture D12).
 
 | Screen | Content |
 |---|---|
