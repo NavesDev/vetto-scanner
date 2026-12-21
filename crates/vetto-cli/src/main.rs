@@ -429,6 +429,7 @@ fn scan_cmd(paths: &[PathBuf], mode: ModeArg, json: bool, offline: bool) -> Exit
             ModeArg::Composite => Some(Mode::Composite),
         },
         vt_unused,
+        vt_cache: Some(env_path("VETTO_CACHE_DIR", || local_app_data().join("cache")).join("vt")),
     };
     let progress = |s: Stage| {
         let msg = match s {
@@ -440,6 +441,7 @@ fn scan_cmd(paths: &[PathBuf], mode: ModeArg, json: bool, offline: bool) -> Exit
                 format!("VirusTotal: looking up {hashes} hash(es), 4 per minute…")
             }
             Stage::Verdict => "Deciding verdicts…".to_owned(),
+            Stage::Warning(w) => format!("warning: {}", render::esc(&w)),
         };
         eprintln!("{msg}");
     };

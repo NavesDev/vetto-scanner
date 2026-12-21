@@ -40,15 +40,27 @@ pub struct ScanConfig {
     /// `None` = auto: one folder → composite, files → simple.
     pub mode: Option<Mode>,
     pub vt_unused: VtUnused,
+    /// 24-hour VirusTotal cache folder; `None` disables it.
+    pub vt_cache: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stage {
     Inventory,
-    Signatures { files: usize },
-    Clamav { files: usize },
-    Defender { files: usize },
-    VirusTotal { hashes: usize },
+    Signatures {
+        files: usize,
+    },
+    Clamav {
+        files: usize,
+    },
+    Defender {
+        files: usize,
+    },
+    VirusTotal {
+        hashes: usize,
+    },
+    /// Something the user should know that does not change the result.
+    Warning(String),
     Verdict,
 }
 
@@ -230,7 +242,11 @@ fn scan_into(
                 (svc.progress)(Stage::VirusTotal {
                     hashes: hashes.len(),
                 });
-                let (run, r) = virustotal::lookup_all(api, svc.clock, hashes, stop);
+                let cache = cfg.vt_cache.as_ref().map(virustotal::cache::VtCache::new);
+                let (run, r) = virustotal::lookup_all(api, svc.clock, cache.as_ref(), hashes, stop);
+                for w in &run.warnings {
+                    (svc.progress)(Stage::Warning(w.clone()));
+                }
                 let ok = r.is_ok();
                 if let Err(i) = r {
                     failure.record(i, stop);
@@ -446,6 +462,7 @@ mod tests {
             signature: SignatureConfig::default(),
             mode: None,
             vt_unused: VtUnused::Offline,
+            vt_cache: None,
         }
     }
 

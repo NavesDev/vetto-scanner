@@ -2,6 +2,7 @@
 //! (4 requests per minute), reads the daily quota before spending lookups, and
 //! retries exactly as `docs/error-policy.md` says. Every attempt is recorded.
 
+pub mod cache;
 pub mod client;
 pub mod model;
 
@@ -9,6 +10,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use cache::VtCache;
 use client::{Answer, Response, VtApi};
 use model::FileReport;
 
@@ -45,6 +47,10 @@ pub struct VtRun {
     pub lookups: u32,
     pub quota: Option<VtQuota>,
     pub quota_exhausted: bool,
+    /// Reports reused from the 24-hour cache (no request sent).
+    pub cached: u32,
+    /// Cache problems: shown to the user, never fatal.
+    pub warnings: Vec<String>,
 }
 
 /// Keeps at most [`PER_MINUTE`] requests in any 60-second window.
@@ -162,17 +168,19 @@ fn with_retries<T>(
 pub fn lookup_all(
     api: &dyn VtApi,
     clock: &dyn Clock,
+    cache: Option<&VtCache>,
     hashes: &[String],
     cancel: &AtomicBool,
 ) -> (VtRun, Result<(), Interrupt>) {
     let mut run = VtRun::default();
-    let r = lookup_into(api, clock, hashes, cancel, &mut run);
+    let r = lookup_into(api, clock, cache, hashes, cancel, &mut run);
     (run, r)
 }
 
 fn lookup_into(
     api: &dyn VtApi,
     clock: &dyn Clock,
+    cache: Option<&VtCache>,
     hashes: &[String],
     cancel: &AtomicBool,
     run: &mut VtRun,
@@ -180,6 +188,22 @@ fn lookup_into(
     let mut queue: Vec<String> = hashes.iter().map(|h| h.to_lowercase()).collect();
     queue.sort();
     queue.dedup();
+
+    if let Some(c) = cache {
+        let now = clock.unix_now();
+        queue.retain(|sha| match c.get(sha, now, &mut run.warnings) {
+            Some(report) => {
+                run.results
+                    .insert(sha.clone(), Lookup::Found(Box::new(report)));
+                run.cached += 1;
+                false
+            }
+            None => true,
+        });
+    }
+    if queue.is_empty() {
+        return Ok(());
+    }
 
     // The quota call does not spend a lookup; it confirms there is room.
     let quota = with_retries(clock, cancel, || Ok(api.daily_quota()), |_, _, _| {})?;
@@ -233,7 +257,12 @@ fn lookup_into(
         )?;
         remaining -= 1;
         let lookup = match fin {
-            Final::Ok(report) => Lookup::Found(Box::new(report)),
+            Final::Ok(report) => {
+                if let Some(c) = cache {
+                    c.put(&report, clock.unix_now(), &mut run.warnings);
+                }
+                Lookup::Found(Box::new(report))
+            }
             Final::NotFound => Lookup::Unknown,
             Final::RateLimited => {
                 remaining = 0;
@@ -323,7 +352,7 @@ mod tests {
     }
 
     fn run(api: &FakeVt, clock: &FakeClock, hashes: &[String]) -> (VtRun, Result<(), Interrupt>) {
-        lookup_all(api, clock, hashes, &AtomicBool::new(false))
+        lookup_all(api, clock, None, hashes, &AtomicBool::new(false))
     }
 
     fn code(r: &Result<(), Interrupt>) -> SystemErrorCode {
@@ -350,6 +379,54 @@ mod tests {
         );
         assert_eq!(r.attempts.len(), 2);
         assert_eq!(r.attempts[0].at, "2026-12-21T00:00:00Z");
+    }
+
+    #[test]
+    fn cached_reports_spend_no_lookup_and_new_ones_are_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = VtCache::new(dir.path());
+        let clock = FakeClock::new();
+
+        let api = FakeVt::new(0, 500).script(KNOWN, vec![found()]);
+        let (r, res) = lookup_all(
+            &api,
+            &clock,
+            Some(&cache),
+            &[KNOWN.into(), hash(1)],
+            &AtomicBool::new(false),
+        );
+        res.unwrap();
+        assert_eq!((r.cached, r.lookups), (0, 2));
+        assert!(r.warnings.is_empty());
+
+        // Second scan: the found report comes from the cache; the unknown hash is asked again.
+        let api = FakeVt::new(0, 500);
+        let (r, res) = lookup_all(
+            &api,
+            &clock,
+            Some(&cache),
+            &[KNOWN.into(), hash(1)],
+            &AtomicBool::new(false),
+        );
+        res.unwrap();
+        assert_eq!((r.cached, r.lookups), (1, 1));
+        assert!(matches!(r.results[KNOWN], Lookup::Found(_)));
+        assert_eq!(*api.calls.borrow(), [hash(1)]);
+
+        // Everything cached: not even the quota call.
+        let api = FakeVt::new(0, 500);
+        *api.quota.borrow_mut() =
+            vec![resp(Some(401), Some("WrongCredentialsError"), Answer::Auth)];
+        let (r, res) = lookup_all(
+            &api,
+            &clock,
+            Some(&cache),
+            &[KNOWN.into()],
+            &AtomicBool::new(false),
+        );
+        res.unwrap();
+        assert_eq!(r.cached, 1);
+        assert_eq!(r.quota, None);
     }
 
     #[test]
@@ -533,7 +610,7 @@ mod tests {
             }
         }
         let clock = CancelOnSleep(FakeClock::new(), &cancel);
-        let (r, res) = lookup_all(&api, &clock, &[hash(1)], &cancel);
+        let (r, res) = lookup_all(&api, &clock, None, &[hash(1)], &cancel);
         assert_eq!(res, Err(Interrupt::Cancelled));
         assert_eq!(r.attempts.len(), 1);
     }
