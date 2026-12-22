@@ -30,6 +30,21 @@ pub enum Severity {
 }
 
 impl GapReason {
+    /// The code in reports and docs (`gaps[].reason`).
+    pub const fn code(self) -> &'static str {
+        match self {
+            Self::PasswordProtected => "password_protected",
+            Self::TooLarge => "too_large",
+            Self::ArchiveLimits => "archive_limits",
+            Self::UnsupportedFormat => "unsupported_format",
+            Self::AccessDenied => "access_denied",
+            Self::VtUnknown => "vt_unknown",
+            Self::VtQuotaExhausted => "vt_quota_exhausted",
+            Self::VtEngineGaps => "vt_engine_gaps",
+            Self::RemovedDuringScan => "removed_during_scan",
+        }
+    }
+
     /// Default severity from the error policy table.
     pub const fn severity(self) -> Severity {
         match self {
@@ -211,6 +226,27 @@ mod tests {
         assert_eq!(GapReason::AccessDenied.severity(), Severity::High);
         assert_eq!(GapReason::TooLarge.severity(), Severity::Medium);
         assert_eq!(GapReason::VtEngineGaps.severity(), Severity::Low);
+    }
+
+    #[test]
+    fn gap_code_matches_serde() {
+        use GapReason::*;
+        for g in [
+            PasswordProtected,
+            TooLarge,
+            ArchiveLimits,
+            UnsupportedFormat,
+            AccessDenied,
+            VtUnknown,
+            VtQuotaExhausted,
+            VtEngineGaps,
+            RemovedDuringScan,
+        ] {
+            assert_eq!(
+                serde_json::to_value(g).unwrap(),
+                serde_json::Value::from(g.code())
+            );
+        }
     }
 
     #[test]

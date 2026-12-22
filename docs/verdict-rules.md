@@ -1,6 +1,6 @@
 # Verdict rules
 
-**Rules version: `0.2.0-provisional`.** Recorded in every report as `rulesVersion`.
+**Rules version: `0.3.0-provisional`.** Recorded in every report as `rulesVersion`.
 
 This is the **only** place where thresholds and weights live. Code reads them from `crates/vetto-core/src/verdict/rules.rs`, which mirrors this file; a test checks that the constants below match. Changing a threshold means changing both, bumping `rulesVersion`, and re-running the calibration cases. Architecture decision D5.
 
@@ -16,7 +16,7 @@ No AI in the core. An agent may read the JSON report and give an opinion, but it
 | Inconclusive | `inconclusive` | At least one file could not be (fully) checked for a reason of its own, and nothing worse was found | `30` |
 | _(error)_ | `null`, `status: "error"` | System failure; no verdict | `2` |
 
-**Precedence:** dangerous > suspicious > inconclusive > nothing found. A folder's verdict is the highest verdict among its files plus any folder-level gap. Gaps are listed even when the verdict is something else.
+**Precedence:** dangerous > suspicious > inconclusive > nothing found. A folder's verdict is the highest verdict among its files plus any folder-level gap. Gaps are listed even when the verdict is something else. A gap makes a file inconclusive unless it is in `INFORMATIVE_GAPS` (below).
 
 **Required engines:** ClamAV and Defender, always. VirusTotal when a key is configured and `--offline` is not set. A required engine that did not run for a file is a gap for that file, unless it is a system error (then the scan stops).
 
@@ -52,6 +52,7 @@ Each reason in the report has `source`, `category`, what it saw, and `analyzedAt
 | `DANGEROUS_SANDBOX` | `true` | A VirusTotal sandbox verdict `malicious` **plus** at least one `specific_malware` group → **dangerous** |
 | `FP_MAX_GROUPS` | `2` | At most this many independent groups … |
 | `FP_CATEGORIES` | `generic`, `packer`, `pua` | … all in these categories, no sandbox malicious and no strong local signal → observation **"probable false positive"** |
+| `INFORMATIVE_GAPS` | `vt_engine_gaps` | Listed with the file, but never make it **inconclusive** on their own (since `0.3.0`) |
 
 Any VirusTotal malicious group that does not meet a _dangerous_ rule makes the file **suspicious**.
 
@@ -105,6 +106,8 @@ The folder holding all of these is **suspicious**, with the gaps listed.
 Only `OnlineFix64.dll` has a recorded-shape fixture (synthetic, see the file); the other cases are built in `verdict/evaluate.rs` tests from the counts above. Replace them with recorded responses once a key is available.
 
 ## Interpretations in the code (confirm)
+
+- **VirusTotal engine gaps are informative** (`0.3.0`): `timeout`, `failure` and `type-unsupported` from a few engines stay listed as `vt_engine_gaps` but no longer make the file inconclusive. Reason: a signed `notepad.exe` came back 0/68 with 1 failure and 4 unsupported (2026-12-22), so with 0.2.0 almost every looked-up file was inconclusive.
 
 - **Real Steam DLL.** A `steam_api*.dll` validly signed by a signer whose name starts with "Valve" is the real one: no Steam emulator reason.
 - **Steam emulator signature.** For a `steam_api*.dll` the "not signed by Valve" state is the Steam emulator reason itself, so an invalid signature there does not add the "broken signature" rule. Everywhere else a broken signature is suspicious.

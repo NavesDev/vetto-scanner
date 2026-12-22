@@ -432,8 +432,13 @@ pub fn evaluate(e: &Evidence<'_>) -> FileVerdict {
         }
     }
 
-    out.verdict = combine(verdicts, !out.gaps.is_empty());
+    out.verdict = combine(verdicts, out.gaps.iter().any(|g| counts(g.reason)));
     out
+}
+
+/// Whether a gap makes a file inconclusive (`rules::INFORMATIVE_GAPS`).
+pub fn counts(reason: GapReason) -> bool {
+    !rules::INFORMATIVE_GAPS.contains(&reason.code())
 }
 
 #[cfg(test)]
@@ -675,7 +680,8 @@ mod tests {
             Signature::Unknown,
         );
         assert_eq!(v.gaps[0].reason, GapReason::VtEngineGaps);
-        assert_eq!(v.verdict, Verdict::Inconclusive);
+        // Listed, but informative only (rules 0.3.0).
+        assert_eq!(v.verdict, Verdict::NothingFound);
     }
 
     #[test]

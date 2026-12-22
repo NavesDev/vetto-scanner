@@ -387,7 +387,11 @@ fn scan_into(
             gap.detail = Some(g.detail.clone());
             parts.gaps.push(gap);
         }
-        if fv.gaps.is_empty() {
+        if !fv
+            .gaps
+            .iter()
+            .any(|g| crate::verdict::evaluate::counts(g.reason))
+        {
             parts.summary.scanned += 1;
         } else {
             parts.summary.not_scanned += 1;
@@ -410,7 +414,13 @@ fn scan_into(
     parts
         .findings
         .sort_by(|a, b| b.verdict.cmp(&a.verdict).then_with(|| a.path.cmp(&b.path)));
-    let verdict: Verdict = combine(verdicts, !parts.gaps.is_empty());
+    let verdict: Verdict = combine(
+        verdicts,
+        parts
+            .gaps
+            .iter()
+            .any(|g| crate::verdict::evaluate::counts(g.reason)),
+    );
     Outcome::Completed(verdict)
 }
 

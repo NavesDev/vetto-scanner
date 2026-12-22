@@ -235,10 +235,10 @@ pub fn human(r: &ScanReport) -> String {
                 .unwrap_or_default();
             out.push_str(
                 &format!(
-                    "  [{:?}] {} — {:?}{engine}{detail}\n",
-                    g.severity,
+                    "  [{}] {} — {}{engine}{detail}\n",
+                    format!("{:?}", g.severity).to_lowercase(),
                     esc(&g.path),
-                    g.reason
+                    g.reason.code()
                 )
                 .to_string(),
             );

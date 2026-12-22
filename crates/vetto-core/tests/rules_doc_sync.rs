@@ -79,3 +79,12 @@ fn label_tokens_match() {
         assert_eq!(doc, tokens, "{row}");
     }
 }
+
+#[test]
+fn informative_gaps_match() {
+    let doc: Vec<String> = doc_value("INFORMATIVE_GAPS")
+        .split(',')
+        .map(|s| s.trim().trim_matches('`').to_owned())
+        .collect();
+    assert_eq!(doc, rules::INFORMATIVE_GAPS);
+}

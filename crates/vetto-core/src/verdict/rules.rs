@@ -2,7 +2,7 @@
 //! Changing a value means changing the doc too and bumping [`RULES_VERSION`].
 
 /// Recorded in every report as `rulesVersion`.
-pub const RULES_VERSION: &str = "0.2.0-provisional";
+pub const RULES_VERSION: &str = "0.3.0-provisional";
 
 /// `specific_malware` labels from at least this many independent groups → dangerous.
 pub const DANGEROUS_SPECIFIC_GROUPS: u32 = 2;
@@ -19,6 +19,11 @@ pub const FP_MAX_GROUPS: u32 = 2;
 
 /// "Probable false positive" needs every label in these categories.
 pub const FP_CATEGORIES: &[&str] = &["generic", "packer", "pua"];
+
+/// Gaps that are listed but never make a file inconclusive on their own.
+/// `vt_engine_gaps`: a few of ~70 engines always skip some types (real case
+/// 2026-12-22: a signed notepad.exe, 68 undetected, 1 failure, 4 unsupported).
+pub const INFORMATIVE_GAPS: &[&str] = &["vt_engine_gaps"];
 
 /// Engines that ship the same signature base count as one group (versioned
 /// with [`RULES_VERSION`]). Names as VirusTotal reports them.
