@@ -56,7 +56,7 @@ trait Engine {
 
 `EngineOutput` holds per-file detections and gaps. Adapters:
 
-- **ClamAV:** bundled `clamscan.exe` with `--no-summary --alert-exceeds-max=yes --alert-encrypted=yes --max-filesize --max-scansize` (2000 MiB by default), files in batches, database in `%LOCALAPPDATA%\Vetto\clamav\db`, updated only by bundled FreshClam with Vetto's own `freshclam.conf`. Exit codes 0/1/2 are mapped, never passed through. Runs as a separate process, which also keeps the GPLv2 boundary clear.
+- **ClamAV:** bundled `clamscan.exe` with `--no-summary --alert-exceeds-max=yes --alert-encrypted=yes --max-filesize --max-scansize` (2047 MiB, the real ceiling: ClamAV 1.5 does not scan files of 2 GiB or more whatever the option says, and on Windows cannot even read the size of a file above 4 GiB, so Vetto never hands it files over the limit and records them as `too_large`), files in batches, database in `%LOCALAPPDATA%\Vetto\clamav\db`, updated only by bundled FreshClam with Vetto's own `freshclam.conf`. Exit codes 0/1/2 are mapped, never passed through. Runs as a separate process, which also keeps the GPLv2 boundary clear.
 - **Defender:** `%ProgramFiles%\Windows Defender\MpCmdRun.exe -Scan -ScanType 3 -File <path> -DisableRemediation`. Works without admin (spike below). Exit `2` is ambiguous: the adapter parses the threat block vs `CmdTool: Failed with hr = 0x…`.
 - **VirusTotal:** see D6.
 

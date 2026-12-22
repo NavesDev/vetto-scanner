@@ -29,7 +29,7 @@ pub struct ClamavConfig {
     pub database: PathBuf,
     /// Passed as `--max-filesize` and `--max-scansize`, in MiB.
     pub max_size_mib: u32,
-    /// Per batch, including the database load.
+    /// Per batch, for the database load; each batch adds time for its bytes.
     pub timeout: Duration,
 }
 
@@ -38,8 +38,10 @@ impl ClamavConfig {
         Self {
             clamscan,
             database,
-            max_size_mib: 2000,
-            timeout: Duration::from_secs(30 * 60),
+            // ClamAV 1.5 cannot scan files of 2 GiB or more, whatever the
+            // option says (it warns and reads only that much): 2047 MiB is the real ceiling.
+            max_size_mib: 2047,
+            timeout: Duration::from_secs(10 * 60),
         }
     }
 }
@@ -72,24 +74,43 @@ fn base_args(cfg: &ClamavConfig) -> Vec<OsString> {
     ]
 }
 
-/// Splits files into batches whose command line stays under the limit.
-fn batches(files: &[PathBuf]) -> Vec<&[PathBuf]> {
+/// Bytes per batch: keeps one clamscan run (and its time limit) bounded.
+const BATCH_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+/// Slowest read rate allowed before a batch counts as hung (bytes per second).
+const MIN_RATE: u64 = 4 * 1024 * 1024;
+
+/// Splits files into batches whose command line stays under the limit and
+/// whose total size stays under [`BATCH_BYTES`]. `size` gives each file's size.
+fn batches<'a>(files: &'a [PathBuf], size: &dyn Fn(&Path) -> u64) -> Vec<(&'a [PathBuf], u64)> {
     let mut out = Vec::new();
     let mut start = 0;
     let mut len = 0;
+    let mut bytes = 0u64;
     for (i, f) in files.iter().enumerate() {
         let n = arg_path(f).len() + 3;
-        if i > start && len + n > MAX_ARGS_CHARS {
-            out.push(&files[start..i]);
+        let b = size(f);
+        if i > start && (len + n > MAX_ARGS_CHARS || bytes.saturating_add(b) > BATCH_BYTES) {
+            out.push((&files[start..i], bytes));
             start = i;
             len = 0;
+            bytes = 0;
         }
         len += n;
+        bytes = bytes.saturating_add(b);
     }
     if start < files.len() {
-        out.push(&files[start..]);
+        out.push((&files[start..], bytes));
     }
     out
+}
+
+/// The base time (database load) plus the batch's bytes at [`MIN_RATE`].
+fn batch_timeout(base: Duration, bytes: u64) -> Duration {
+    base + Duration::from_secs(bytes / MIN_RATE)
+}
+
+fn file_size(f: &Path) -> u64 {
+    std::fs::metadata(f).map_or(0, |m| m.len())
 }
 
 fn rank(o: &FileOutcome) -> u8 {
@@ -262,6 +283,16 @@ pub fn parse(files: &[PathBuf], out: &ProcessOutput) -> Result<EngineOutput, Sys
     Ok(EngineOutput { results })
 }
 
+/// Splits off files whose size is above the limit. A file whose size cannot be
+/// read stays with the small ones: clamscan reports on it.
+fn split_by_size(files: &[PathBuf], max_mib: u32) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let limit = u64::from(max_mib) * 1024 * 1024;
+    files
+        .iter()
+        .cloned()
+        .partition(|f| std::fs::metadata(f).map_or(true, |m| m.len() <= limit))
+}
+
 /// Scans `files` (absolute paths of regular files) in batches.
 pub fn scan(
     cfg: &ClamavConfig,
@@ -278,7 +309,24 @@ pub fn scan(
         .into());
     }
     let mut all = EngineOutput::default();
-    for batch in batches(files) {
+    // Files over the limit are never handed to clamscan: it would only report
+    // them as too large, and on Windows it cannot even read the size of a file
+    // above 4 GiB ("Can't get file status"), which would stop the scan.
+    let (small, large) = split_by_size(files, cfg.max_size_mib);
+    for f in large {
+        all.results.insert(
+            f.clone(),
+            FileOutcome::Gap {
+                reason: GapReason::TooLarge,
+                detail: format!(
+                    "above ClamAV's {} MiB limit, not scanned by ClamAV",
+                    cfg.max_size_mib
+                ),
+            },
+        );
+    }
+    let files = small.as_slice();
+    for (batch, bytes) in batches(files, &file_size) {
         let mut args = base_args(cfg);
         for f in batch {
             if !f.is_absolute() {
@@ -290,7 +338,8 @@ pub fn scan(
             }
             args.push(arg_path(f).into());
         }
-        let out = process::run(EngineId::Clamav, &cfg.clamscan, &args, cfg.timeout, cancel)?;
+        let timeout = batch_timeout(cfg.timeout, bytes);
+        let out = process::run(EngineId::Clamav, &cfg.clamscan, &args, timeout, cancel)?;
         all.results.extend(parse(batch, &out)?.results);
     }
     Ok(all)
@@ -356,6 +405,22 @@ pub fn version(cfg: &ClamavConfig, cancel: &AtomicBool) -> Result<String, Interr
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn files_over_the_limit_are_split_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let small = dir.path().join("small.bin");
+        let big = dir.path().join("big.bin");
+        std::fs::write(&small, b"x").unwrap();
+        std::fs::File::create(&big)
+            .unwrap()
+            .set_len(1024 * 1024 + 1)
+            .unwrap();
+        let missing = dir.path().join("missing.bin");
+        let (s, l) = super::split_by_size(&[small.clone(), big.clone(), missing.clone()], 1);
+        assert_eq!(s, vec![small, missing]);
+        assert_eq!(l, vec![big]);
+    }
+
     #[test]
     fn reads_the_cvd_header() {
         // Real header of daily.cvd downloaded on 2026-12-21 (signature shortened).
@@ -590,12 +655,32 @@ mod tests {
         let files: Vec<PathBuf> = (0..500)
             .map(|i| p(&format!(r"C:\{}\{i}.dll", "x".repeat(200))))
             .collect();
-        let b = batches(&files);
+        let b = batches(&files, &|_| 0);
         assert!(b.len() > 1);
-        assert_eq!(b.iter().map(|x| x.len()).sum::<usize>(), 500);
-        for batch in b {
+        assert_eq!(b.iter().map(|x| x.0.len()).sum::<usize>(), 500);
+        for (batch, _) in b {
             assert!(batch.iter().map(|f| arg_path(f).len() + 3).sum::<usize>() <= MAX_ARGS_CHARS);
         }
+    }
+
+    #[test]
+    fn batches_respect_the_byte_limit_and_time_grows_with_size() {
+        let files: Vec<PathBuf> = (0..5).map(|i| p(&format!(r"C:\t\{i}.pak"))).collect();
+        let gib = 1024 * 1024 * 1024;
+        let b = batches(&files, &|_| 2 * gib);
+        assert_eq!(
+            b.iter().map(|x| x.0.len()).collect::<Vec<_>>(),
+            vec![2, 2, 1]
+        );
+        assert_eq!(b[0].1, 4 * gib);
+        // One file over the limit still gets its own batch.
+        assert_eq!(batches(&files[..1], &|_| 5 * gib).len(), 1);
+        let base = Duration::from_secs(600);
+        assert_eq!(batch_timeout(base, 0), base);
+        assert_eq!(
+            batch_timeout(base, 4 * gib),
+            base + Duration::from_secs(1024)
+        );
     }
 
     #[test]

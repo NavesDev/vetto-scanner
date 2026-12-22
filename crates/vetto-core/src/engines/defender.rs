@@ -158,7 +158,7 @@ pub fn scan(
             EngineId::Defender,
             &cfg.mpcmdrun,
             &args(f),
-            cfg.timeout,
+            file_timeout(cfg.timeout, std::fs::metadata(f).map_or(0, |m| m.len())),
             cancel,
         )?;
         let outcome = parse(&run).map_err(|e| e.with_path(f.to_string_lossy()))?;
@@ -167,8 +167,27 @@ pub fn scan(
     Ok(out)
 }
 
+/// Slowest read rate allowed before a scan counts as hung (bytes per second).
+const MIN_RATE: u64 = 4 * 1024 * 1024;
+
+/// The base time plus the file's bytes at [`MIN_RATE`]: a 36 GB archive gets
+/// about 2.5 hours, a small file the base time.
+fn file_timeout(base: Duration, bytes: u64) -> Duration {
+    base + Duration::from_secs(bytes / MIN_RATE)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn timeout_grows_with_the_file() {
+        let base = std::time::Duration::from_secs(600);
+        assert_eq!(super::file_timeout(base, 1000), base);
+        assert_eq!(
+            super::file_timeout(base, 4 * 1024 * 1024 * 1024),
+            base + std::time::Duration::from_secs(1024)
+        );
+    }
+
     use super::*;
 
     fn out(code: i32, stdout: &str) -> ProcessOutput {
