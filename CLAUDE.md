@@ -48,6 +48,8 @@ npm --prefix ui test                 # i18n key parity, "never safe" wording, fo
 npm --prefix ui run dev              # UI in a browser with sample data (no Tauri): http://localhost:5173
 npm --prefix ui run build            # builds ui/dist, which the app embeds
 cargo build -p vetto-app --release   # build ui/dist first
+.\scripts\prepare-clamav.ps1             # once: verified ClamAV into app\src-tauri\clamav (-Zip <path> to skip the download)
+.\scripts\build-installer.ps1            # UI + CLI + app -> NSIS installer, prints its SHA-256
 ```
 
 The app reads the same environment variables as the CLI. Shared wiring (locations, key, engine status) lives in `vetto-core/src/setup.rs` and `locations.rs`, never in the front ends. The UI's capability allows only core events and the open dialog.

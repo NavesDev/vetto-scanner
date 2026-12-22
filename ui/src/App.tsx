@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { cancelScan, enginesStatus, onProgress, scan, type ModeChoice } from "./api";
+import { cancelScan, enginesStatus, onProgress, scan, updateEngines, type ModeChoice } from "./api";
 import { detectLang, type Lang } from "./shared/i18n";
-import type { Finding, ScanResult, SavedReport, Stage } from "./types";
+import type { EnginesStatus, Finding, ScanResult, SavedReport, Stage } from "./types";
 import { Icon } from "./icons";
 import { LangContext, useT } from "./ui";
 import { Home } from "./screens/Home";
@@ -50,7 +50,8 @@ export function App() {
   const [view, setView] = useState<View>({ name: "home" });
   const [stages, setStages] = useState<Stage[]>([]);
   const [cancelling, setCancelling] = useState(false);
-  const [hasKey, setHasKey] = useState(true);
+  const [status, setStatus] = useState<EnginesStatus | null>(null);
+  const [dbUpdate, setDbUpdate] = useState<{ running: boolean; error: string | null }>({ running: false, error: null });
   const [fatal, setFatal] = useState<string | null>(null);
 
   useEffect(() => {
@@ -62,10 +63,21 @@ export function App() {
     localStorage.setItem("lang", lang);
   }, [lang]);
 
-  const checkKey = useCallback(() => {
-    enginesStatus().then((s) => setHasKey(s.virustotal.keySource !== null), () => setHasKey(false));
+  const refreshStatus = useCallback(() => {
+    enginesStatus().then(setStatus, (e: unknown) => setFatal(String(e)));
   }, []);
-  useEffect(checkKey, [checkKey]);
+  // Re-read on every return to the home screen: the database or key may have changed.
+  useEffect(() => {
+    if (view.name === "home") refreshStatus();
+  }, [view.name, refreshStatus]);
+
+  const downloadDb = useCallback(() => {
+    setDbUpdate({ running: true, error: null });
+    updateEngines().then(
+      () => setDbUpdate({ running: false, error: null }),
+      (e: unknown) => setDbUpdate({ running: false, error: String(e) }),
+    ).finally(refreshStatus);
+  }, [refreshStatus]);
 
   useEffect(() => {
     let stop: (() => void) | undefined;
@@ -101,7 +113,7 @@ export function App() {
         <main className="main">
           {fatal && <div className="banner v-r" role="alert">{fatal}</div>}
           {view.name === "home" && (
-            <Home hasKey={hasKey} onStart={(p, m, o) => void start(p, m, o)} onAddKey={() => setView({ name: "settings" })} />
+            <Home status={status} dbUpdate={dbUpdate} onDownloadDb={downloadDb} onStart={(p, m, o) => void start(p, m, o)} onAddKey={() => setView({ name: "settings" })} />
           )}
           {view.name === "scanning" && (
             <Scanning inputs={view.inputs} stages={stages} cancelling={cancelling}
@@ -124,7 +136,7 @@ export function App() {
             <History onOpen={(s: SavedReport) => setView({ name: "result", result: { report: s.report, savedTo: s.path, saveError: null } })} />
           )}
           {view.name === "settings" && (
-            <Settings theme={theme} setTheme={setThemeState} setLang={setLangState} onKeyChange={checkKey} />
+            <Settings theme={theme} setTheme={setThemeState} setLang={setLangState} onKeyChange={refreshStatus} />
           )}
         </main>
       </div>

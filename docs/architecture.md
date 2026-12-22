@@ -110,6 +110,12 @@ Static analysis (file type by content, PE parsing with `goblin`, Authenticode vi
 - **Updates are manual** (unlike Clickly): "Check for updates" / `vetto update check`; install only after confirmation. Tauri updater plugin with signature verification; the private key lives only in GitHub secrets. Each release also lists the installer's SHA-256.
 - **Promotion:** PR `dev → main`, merge commit only, after human approval. release-please on `main` bumps versions and writes `CHANGELOG.md`. Same process as Clickly D12, with `dev` instead of `test`.
 
+**Now (2026-12-21), stable channel only:** `scripts/prepare-clamav.ps1` checks the official ClamAV ZIP's SHA-256 and copies the 70.9 MB scanning set into `app/src-tauri/clamav` (not committed). `scripts/build-installer.ps1` builds the UI, the CLI and the app, and Tauri bundles `vetto-app.exe`, `vetto.exe` and `clamav\` into one 17 MB installer. The CLI sits next to the app, so both find the same `clamav\`.
+
+- **Install folder = data folder.** Tauri's per-user default is `%LOCALAPPDATA%\Vetto`, the same folder as reports, cache and the ClamAV database. The uninstaller removes only the files it installed, so data survives an uninstall and an update. Ticking "Delete the application data" (`/DELETEAPPDATA`) also removes reports, cache and the database, through `app/src-tauri/installer-hooks.nsh`. Tested: silent install, uninstall keeps `clamav\db`, uninstall with `/DELETEAPPDATA` leaves nothing, uninstall entry and Start menu shortcut removed.
+- **No database in the installer.** On first start the home screen says the ClamAV database is missing and offers to download it (FreshClam, ~110 MB). Scans stop with an error until then (D3).
+- **Not yet:** the Dev channel, the updater, PATH for `vetto` (spec §8 item 6) and code signing. The installer is unsigned, so SmartScreen and Smart App Control may warn.
+
 ### D12. Language and UI structure
 
 **Decision:** code, comments, commits and docs in English; UI in English and Brazilian Portuguese. The UI follows Clickly's D10: by feature (`ui/src/features/<name>/` with `index.ts`, `components/`, `hooks/`, `__tests__/`), `shared/` never imports features, components never call the bridge directly, and a mock core lets the UI run in a browser and in tests.

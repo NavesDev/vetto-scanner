@@ -1,10 +1,13 @@
 import { useEffect, useState } from "react";
 import { onDrop, pick, type ModeChoice } from "../api";
 import { Icon } from "../icons";
+import type { EnginesStatus } from "../types";
 import { useT } from "../ui";
 
 export function Home(props: {
-  hasKey: boolean;
+  status: EnginesStatus | null;
+  dbUpdate: { running: boolean; error: string | null };
+  onDownloadDb: () => void;
   onStart: (paths: string[], mode: ModeChoice, offline: boolean) => void;
   onAddKey: () => void;
 }) {
@@ -61,7 +64,31 @@ export function Home(props: {
           {t("home.offline")}
         </label>
       </div>
-      {!props.hasKey && !offline && (
+      {props.status && !props.status.clamav.version && (
+        <div className="banner v-r" role="alert">
+          <Icon.error />
+          <span><b>{t("home.clamavMissing")}</b><br /><code>{props.status.clamav.clamscan}</code></span>
+        </div>
+      )}
+      {props.status?.clamav.version && props.status.clamav.dailyVersion === null && (
+        <div className="banner v-a" role="status">
+          <Icon.suspicious />
+          <span>
+            <b>{t("home.noDb")}</b><br />{t("home.noDb.detail")}{" "}
+            <button className="link" onClick={props.onDownloadDb} disabled={props.dbUpdate.running}>
+              {props.dbUpdate.running ? t("settings.clamav.updating") : t("home.noDb.download")}
+            </button>
+            {props.dbUpdate.error && <><br />{t("common.error")}: {props.dbUpdate.error}</>}
+          </span>
+        </div>
+      )}
+      {props.status && !props.status.defender.found && (
+        <div className="banner v-r" role="alert">
+          <Icon.error />
+          <span><b>{t("home.defenderMissing")}</b></span>
+        </div>
+      )}
+      {props.status && props.status.virustotal.keySource === null && !offline && (
         <div className="banner v-n">
           <Icon.key />
           <span>

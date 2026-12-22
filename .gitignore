@@ -5,3 +5,5 @@ dist/
 .env
 *.tmp
 /app/src-tauri/gen/
+/app/src-tauri/clamav/
+/app/src-tauri/bin/
