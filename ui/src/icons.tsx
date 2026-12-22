@@ -23,5 +23,8 @@ export const Icon = {
   nothing_found: () => S([<circle key="a" cx="11" cy="11" r="7" />, <path key="b" d="m21 21-4.3-4.3" />, <path key="c" d="m8.5 11 2 2 3.5-3.5" />]),
   error: () => S([<circle key="a" cx="12" cy="12" r="10" />, <path key="b" d="M12 8v4" />, <path key="c" d="M12 16h.01" />]),
   back: () => S(<path d="m15 18-6-6 6-6" />),
+  minimize: () => S(<path d="M6 12h12" />),
+  maximize: () => S(<rect x="6" y="6" width="12" height="12" rx="2" />),
+  close: () => S([<path key="a" d="M7 7l10 10" />, <path key="b" d="M17 7 7 17" />]),
   key: () => S([<circle key="a" cx="7.5" cy="15.5" r="5.5" />, <path key="b" d="m21 2-9.6 9.6" />, <path key="c" d="m15.5 7.5 3 3L22 7l-3-3" />]),
 };

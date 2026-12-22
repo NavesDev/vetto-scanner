@@ -141,5 +141,8 @@
   "settings.theme.dark": "Dark",
   "settings.theme.system": "System",
   "settings.language": "Language",
+  "window.minimize": "Minimize",
+  "window.maximize": "Maximize",
+  "window.close": "Close",
   "common.error": "Error"
 }

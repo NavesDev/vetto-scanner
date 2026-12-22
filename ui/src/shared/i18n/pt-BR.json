@@ -141,5 +141,8 @@
   "settings.theme.dark": "Escuro",
   "settings.theme.system": "Sistema",
   "settings.language": "Idioma",
+  "window.minimize": "Minimizar",
+  "window.maximize": "Maximizar",
+  "window.close": "Fechar",
   "common.error": "Erro"
 }

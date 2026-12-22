@@ -48,7 +48,7 @@ npm --prefix ui install
 npm --prefix ui test                 # i18n key parity, "never safe" wording, formatting
 npm --prefix ui run dev              # UI in a browser with sample data (no Tauri): http://localhost:5173
 npm --prefix ui run build            # builds ui/dist, which the app embeds
-cargo build -p vetto-app --release   # build ui/dist first
+.\ui\node_modules\.bin\tauri build --no-bundle   # app with ui/dist embedded (plain cargo build loads the dev server)
 .\scripts\prepare-clamav.ps1             # once: verified ClamAV into app\src-tauri\clamav (-Zip <path> to skip the download)
 .\scripts\build-installer.ps1            # UI + CLI + app -> NSIS installer, prints its SHA-256
 .\scripts\build-installer.ps1 -Channel dev -Version 0.1.1-dev.1   # Vetto Dev, side by side (VETTO_CHANNEL=dev)

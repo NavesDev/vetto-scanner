@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { cancelScan, enginesStatus, onProgress, scan, updateEngines, type ModeChoice } from "./api";
+import { cancelScan, enginesStatus, inTauri, onProgress, scan, updateEngines, windowAction, type ModeChoice } from "./api";
 import { detectLang, type Lang } from "./shared/i18n";
 import type { EnginesStatus, Finding, ScanResult, SavedReport, Stage } from "./types";
 import { Icon } from "./icons";
@@ -41,6 +41,17 @@ function Nav(props: { current: "home" | "history" | "settings"; go: (v: View) =>
         </button>
       ))}
     </nav>
+  );
+}
+
+function WindowControls() {
+  const { t } = useT();
+  return (
+    <div className="winctl">
+      <button aria-label={t("window.minimize")} title={t("window.minimize")} onClick={() => void windowAction("minimize")}><Icon.minimize /></button>
+      <button aria-label={t("window.maximize")} title={t("window.maximize")} onClick={() => void windowAction("toggleMaximize")}><Icon.maximize /></button>
+      <button className="close" aria-label={t("window.close")} title={t("window.close")} onClick={() => void windowAction("close")}><Icon.close /></button>
+    </div>
   );
 }
 
@@ -106,9 +117,11 @@ export function App() {
   return (
     <LangContext.Provider value={lang}>
       <div className="app">
-        <header className="top">
-          <span className="logo"><Icon.logo />Vetto</span>
-          <div className="topseg"><Nav current={current} go={setView} busy={busy} /></div>
+        {/* The window has no Windows frame: this header is the title bar. */}
+        <header className="top" data-tauri-drag-region>
+          <span className="logo" data-tauri-drag-region><Icon.logo />Vetto</span>
+          <div className="topseg" data-tauri-drag-region><Nav current={current} go={setView} busy={busy} /></div>
+          {inTauri() && <WindowControls />}
         </header>
         <main className="main">
           {fatal && <div className="banner v-r" role="alert">{fatal}</div>}

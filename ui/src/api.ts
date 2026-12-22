@@ -62,6 +62,16 @@ export async function pick(folder: boolean): Promise<string[]> {
   return Array.isArray(r) ? r : [r];
 }
 
+/** Own title bar (the window has no Windows frame). */
+export async function windowAction(a: "minimize" | "toggleMaximize" | "close"): Promise<void> {
+  if (!inTauri()) return;
+  const { getCurrentWindow } = await import("@tauri-apps/api/window");
+  const w = getCurrentWindow();
+  if (a === "minimize") await w.minimize();
+  else if (a === "toggleMaximize") await w.toggleMaximize();
+  else await w.close();
+}
+
 export async function onDrop(handler: (paths: string[]) => void): Promise<() => void> {
   if (!inTauri()) return () => {};
   const { getCurrentWebview } = await import("@tauri-apps/api/webview");

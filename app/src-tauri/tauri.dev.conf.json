@@ -10,7 +10,9 @@
         "height": 760,
         "minWidth": 520,
         "minHeight": 560,
-        "dragDropEnabled": true
+        "dragDropEnabled": true,
+        "decorations": false,
+        "shadow": true
       }
     ]
   }
