@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Vetto Dev",
+  "identifier": "io.github.navesdev.vetto.dev",
+  "app": {
+    "windows": [
+      {
+        "title": "Vetto Dev",
+        "width": 960,
+        "height": 760,
+        "minWidth": 520,
+        "minHeight": 560,
+        "dragDropEnabled": true
+      }
+    ]
+  }
+}

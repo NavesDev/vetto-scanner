@@ -1,0 +1,53 @@
+name: Build installer
+description: Bundled ClamAV (SHA-256 checked), UI, CLI and the NSIS installer.
+inputs:
+  channel:
+    description: stable or dev
+    default: stable
+  version:
+    description: Installer version; empty means the workspace version
+    default: ""
+outputs:
+  installer:
+    description: Path of the built installer
+    value: ${{ steps.build.outputs.installer }}
+  sha256:
+    description: SHA-256 of the installer
+    value: ${{ steps.build.outputs.sha256 }}
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        components: clippy
+    - uses: Swatinem/rust-cache@v2
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+        cache: npm
+        cache-dependency-path: ui/package-lock.json
+    - uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/clamav-zip
+        key: clamav-1.5.5-win-x64
+    - name: Bundled ClamAV
+      shell: pwsh
+      run: |
+        $zip = Join-Path "${{ runner.temp }}" "clamav-zip/clamav-1.5.5.win.x64.zip"
+        if (-not (Test-Path $zip)) {
+          New-Item -ItemType Directory -Force (Split-Path $zip) | Out-Null
+          Invoke-WebRequest "https://github.com/Cisco-Talos/clamav/releases/download/clamav-1.5.5/clamav-1.5.5.win.x64.zip" -OutFile $zip
+        }
+        ./scripts/prepare-clamav.ps1 -Zip $zip
+    - name: Installer
+      id: build
+      shell: pwsh
+      run: |
+        $buildArgs = @{ Channel = "${{ inputs.channel }}" }
+        if ("${{ inputs.version }}") { $buildArgs.Version = "${{ inputs.version }}" }
+        ./scripts/build-installer.ps1 @buildArgs
+        $exe = Get-ChildItem "target/release/bundle/nsis/*-setup.exe" | Sort-Object LastWriteTime | Select-Object -Last 1
+        $hash = (Get-FileHash -Algorithm SHA256 $exe.FullName).Hash.ToLowerInvariant()
+        "$hash  $($exe.Name)" | Out-File -Encoding ascii "$($exe.FullName).sha256"
+        "installer=$($exe.FullName)" >> $env:GITHUB_OUTPUT
+        "sha256=$hash" >> $env:GITHUB_OUTPUT

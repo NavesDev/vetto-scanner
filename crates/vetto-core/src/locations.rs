@@ -7,11 +7,21 @@ fn env_path(var: &str, default: impl FnOnce() -> PathBuf) -> PathBuf {
     std::env::var_os(var).map_or_else(default, PathBuf::from)
 }
 
-/// `%LOCALAPPDATA%\Vetto`.
+/// D11: the Dev channel installs side by side with its own folder. Set at
+/// build time with `VETTO_CHANNEL=dev`.
+pub const APP_FOLDER: &str = match option_env!("VETTO_CHANNEL") {
+    Some(c) => match c.as_bytes() {
+        b"dev" => "Vetto Dev",
+        _ => "Vetto",
+    },
+    None => "Vetto",
+};
+
+/// `%LOCALAPPDATA%\Vetto` (or `Vetto Dev`).
 pub fn app_data() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map_or_else(|| PathBuf::from("."), PathBuf::from)
-        .join("Vetto")
+        .join(APP_FOLDER)
 }
 
 /// Folder with `clamscan.exe` and `freshclam.exe`: `VETTO_CLAMAV_DIR`, else
@@ -42,4 +52,15 @@ pub fn reports() -> PathBuf {
 
 pub fn vt_cache() -> PathBuf {
     env_path("VETTO_CACHE_DIR", || app_data().join("cache")).join("vt")
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn stable_build_uses_the_vetto_folder() {
+        if option_env!("VETTO_CHANNEL").is_none() {
+            assert_eq!(super::APP_FOLDER, "Vetto");
+            assert!(super::app_data().ends_with("Vetto"));
+        }
+    }
 }

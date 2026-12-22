@@ -1,0 +1,46 @@
+# D11, stable channel: release-please keeps a release PR open on main;
+# merging it tags vX.Y.Z, and this workflow attaches the installer.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    outputs:
+      created: ${{ steps.rp.outputs.release_created }}
+      tag: ${{ steps.rp.outputs.tag_name }}
+    steps:
+      - id: rp
+        uses: googleapis/release-please-action@v4
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  installer:
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-please.outputs.tag }}
+      - id: build
+        uses: ./.github/actions/build-installer
+      - name: Attach to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-please.outputs.tag }}
+        run: |
+          $exe = "${{ steps.build.outputs.installer }}"
+          gh release upload $env:TAG $exe "$exe.sha256" --clobber
+          $body = gh release view $env:TAG --json body --jq .body
+          $note = "`n`n**Installer SHA-256:** ``${{ steps.build.outputs.sha256 }}``"
+          gh release edit $env:TAG --notes "$body$note"

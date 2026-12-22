@@ -1,0 +1,50 @@
+# D11, Dev channel: every push to dev publishes "Vetto Dev" as a pre-release
+# vX.Y.Z-dev.N (X.Y.Z = next patch after the last stable). Newest 5 are kept.
+name: Dev release
+
+on:
+  push:
+    branches: [dev]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dev-release
+  cancel-in-progress: false
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        shell: pwsh
+        run: |
+          $stable = (Get-Content .release-please-manifest.json | ConvertFrom-Json).'.'
+          $p = $stable.Split('.')
+          $next = "{0}.{1}.{2}" -f $p[0], $p[1], ([int]$p[2] + 1)
+          "version=$next-dev.${{ github.run_number }}" >> $env:GITHUB_OUTPUT
+      - id: build
+        uses: ./.github/actions/build-installer
+        with:
+          channel: dev
+          version: ${{ steps.version.outputs.version }}
+      - name: Publish the pre-release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ steps.version.outputs.version }}
+        run: |
+          $exe = "${{ steps.build.outputs.installer }}"
+          $notes = "Vetto Dev build from ${{ github.sha }}. Installs side by side with Vetto.`n`n**Installer SHA-256:** ``${{ steps.build.outputs.sha256 }}``"
+          gh release create $env:TAG $exe "$exe.sha256" --prerelease --target "${{ github.sha }}" --title "Vetto Dev $env:TAG" --notes $notes
+      - name: Keep the newest 5 dev pre-releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dev = gh release list --limit 100 --json tagName,isPrerelease,createdAt | ConvertFrom-Json |
+            Where-Object { $_.isPrerelease -and $_.tagName -like "v*-dev.*" } |
+            Sort-Object createdAt -Descending
+          $dev | Select-Object -Skip 5 | ForEach-Object { gh release delete $_.tagName --yes --cleanup-tag }

@@ -29,7 +29,7 @@ Vetto is a Windows file checker: a **Rust core** (`crates/vetto-core`) used by a
 ```powershell
 cargo build --workspace
 cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets -- -D warnings   # vetto-app needs ui/dist, app/src-tauri/clamav and bin/vetto.exe; CI excludes it here
 cargo fmt --all --check
 cargo run -p vetto-cli -- scan <path> --json
 $env:VETTO_CLAMAV_DIR = "C:\path\to\clamav"   # folder with clamscan.exe (default: <exe dir>\clamav); also enables tests/clamav_real.rs
@@ -50,6 +50,7 @@ npm --prefix ui run build            # builds ui/dist, which the app embeds
 cargo build -p vetto-app --release   # build ui/dist first
 .\scripts\prepare-clamav.ps1             # once: verified ClamAV into app\src-tauri\clamav (-Zip <path> to skip the download)
 .\scripts\build-installer.ps1            # UI + CLI + app -> NSIS installer, prints its SHA-256
+.\scripts\build-installer.ps1 -Channel dev -Version 0.1.1-dev.1   # Vetto Dev, side by side (VETTO_CHANNEL=dev)
 ```
 
 The app reads the same environment variables as the CLI. Shared wiring (locations, key, engine status) lives in `vetto-core/src/setup.rs` and `locations.rs`, never in the front ends. The UI's capability allows only core events and the open dialog.
