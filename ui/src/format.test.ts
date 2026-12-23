@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { fileName, formatSize, outcomeOf, toneOf, vtCount } from "./format";
+import { fileName, formatSize, noteLines, outcomeOf, toneOf, vtCount } from "./format";
 import { allKeys, translate } from "./shared/i18n";
 import { sampleReport } from "./mock";
 
 describe("format", () => {
+  it("turns release notes into plain lines", () => {
+    const rp = "## [0.2.0](https://x/compare) (2026-12-24)\n\n### Features\n\n* check for updates ([4bc20cc](https://x/commit/4bc20cc))\n\n**Installer SHA-256:** `ab`";
+    expect(noteLines(rp)).toEqual(["0.2.0 (2026-12-24)", "Features", "check for updates"]);
+    expect(noteLines("- New: open report files\n- Fixed: Defender")).toEqual(["New: open report files", "Fixed: Defender"]);
+    expect(noteLines(null)).toEqual([]);
+  });
+
   it("takes the file name from Windows and long paths", () => {
     expect(fileName("C:\\Games\\Example\\OnlineFix64.dll")).toBe("OnlineFix64.dll");
     expect(fileName("\\\\server\\share\\a b.txt")).toBe("a b.txt");

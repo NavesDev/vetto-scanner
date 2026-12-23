@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { checkUpdate, clearKey, enginesStatus, installUpdate, onUpdateProgress, setKey, updateEngines } from "../api";
 import type { Lang } from "../shared/i18n";
 import type { ClamavScope, EnginesStatus, Performance, UpdateStatus } from "../types";
-import { formatDate } from "../format";
+import { formatDate, noteLines } from "../format";
 import { useT } from "../ui";
 
 export type Theme = "light" | "dark" | "system";
@@ -197,6 +197,14 @@ function Updates() {
           <button className="btn small ghost" disabled={state.s === "checking" || state.s === "installing"} onClick={check}>{t("settings.updates.check")}</button>
         )}
       </div>
+      {(state.s === "done" || state.s === "confirm") && state.u.available && noteLines(state.u.available.notes).length > 0 && (
+        <div className="notes">
+          <b className="small">{t("settings.updates.notes", { v: state.u.available.version })}</b>
+          <ul className="small">
+            {noteLines(state.u.available.notes).map((l, i) => <li key={i}>{l}</li>)}
+          </ul>
+        </div>
+      )}
     </div>
   );
 }

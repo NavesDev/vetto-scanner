@@ -183,5 +183,6 @@
   "settings.updates.cancel": "Not now",
   "settings.updates.installNow": "Install now",
   "settings.updates.downloading": "Downloading…",
-  "settings.updates.progress": "Downloading: {p}%"
+  "settings.updates.progress": "Downloading: {p}%",
+  "settings.updates.notes": "What is new in {v}"
 }

@@ -65,7 +65,7 @@ export async function pick(folder: boolean): Promise<string[]> {
 export async function checkUpdate(): Promise<UpdateStatus> {
   if (!inTauri()) {
     await new Promise((r) => setTimeout(r, 600));
-    return { current: "0.0.1-dev.6", devChannel: true, available: { version: "0.0.1-dev.7", url: "", sha256: "", signature: "", notes: "Vetto Dev build" } };
+    return { current: "0.0.1-dev.6", devChannel: true, available: { version: "0.0.1-dev.7", url: "", sha256: "", signature: "", notes: "- New: check for and install updates from Settings or `vetto update`\n- New: list every file with each engine's answer, and open report files\n- Fixed: Defender no longer stops a scan when MpCmdRun is interrupted" } };
   }
   return call<UpdateStatus>("check_update");
 }

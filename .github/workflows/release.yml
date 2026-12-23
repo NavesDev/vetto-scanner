@@ -43,9 +43,11 @@ jobs:
           TAG: ${{ needs.release-please.outputs.tag }}
         run: |
           $exe = "${{ steps.build.outputs.installer }}"
-          # D11: Vetto reads releases/latest/download/update.json.
-          ./scripts/write-update-manifest.ps1 -Installer $exe -Version "${{ steps.build.outputs.version }}" -Tag $env:TAG -Notes "Vetto $env:TAG"
-          gh release upload $env:TAG $exe "$exe.sha256" "$exe.sig" update.json --clobber
+          # The release notes release-please wrote (from CHANGELOG.md) are what
+          # the update screen shows.
           $body = gh release view $env:TAG --json body --jq .body
+          # D11: Vetto reads releases/latest/download/update.json.
+          ./scripts/write-update-manifest.ps1 -Installer $exe -Version "${{ steps.build.outputs.version }}" -Tag $env:TAG -Notes $body
+          gh release upload $env:TAG $exe "$exe.sha256" "$exe.sig" update.json --clobber
           $note = "`n`n**Installer SHA-256:** ``${{ steps.build.outputs.sha256 }}``"
           gh release edit $env:TAG --notes "$body$note"

@@ -51,6 +51,24 @@ export function formatDate(iso: string | null | undefined, lang: string): string
 }
 
 /** VirusTotal count for a finding, as "39 / 66", if VirusTotal flagged it. */
+/**
+ * Release notes as plain lines: markdown headings, bullets and links (from
+ * release-please or the Dev notes) become text. Never rendered as HTML.
+ */
+export function noteLines(notes: string | null | undefined): string[] {
+  return (notes ?? "")
+    .split(/\r?\n/)
+    .map((l) =>
+      l
+        .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1") // [text](url) -> text
+        .replace(/\s*\(\s*[0-9a-f]{7,40}\s*\)\s*$/, "") // release-please's "(4bc20cc)" commit link
+        .replace(/^\s*(#{1,6}|[-*])\s+/, "")
+        .replace(/\*\*/g, "")
+        .trim(),
+    )
+    .filter((l) => l !== "" && !/^Installer SHA-256/i.test(l));
+}
+
 /** VirusTotal's part of a file's checks: "3 / 70" when it has counts. */
 export function vtCheckCount(c: { vtDetected?: number; vtTotal?: number }): string | null {
   return c.vtDetected !== undefined && c.vtTotal !== undefined ? `${c.vtDetected} / ${c.vtTotal}` : null;
