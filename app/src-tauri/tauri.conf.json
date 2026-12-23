@@ -42,7 +42,8 @@
           "PortugueseBR"
         ],
         "displayLanguageSelector": false,
-        "installerHooks": "installer-hooks.nsh"
+        "installerHooks": "installer-hooks.nsh",
+        "installerIcon": "icons/installer.ico"
       }
     },
     "resources": {
