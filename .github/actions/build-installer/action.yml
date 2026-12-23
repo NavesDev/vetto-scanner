@@ -54,10 +54,15 @@ runs:
         $exe = if ($built.Name.Contains(' ')) { Rename-Item $built.FullName ($built.Name -replace ' ', '.') -PassThru } else { $built }
         $hash = (Get-FileHash -Algorithm SHA256 $exe.FullName).Hash.ToLowerInvariant()
         "$hash  $($exe.Name)" | Out-File -Encoding ascii "$($exe.FullName).sha256"
-        # D11: updates are signed with the key in the repository secrets.
-        if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw "TAURI_SIGNING_PRIVATE_KEY is not set: updates cannot be signed" }
-        & ./ui/node_modules/.bin/tauri.cmd signer sign $exe.FullName
-        if ($LASTEXITCODE -ne 0) { throw "signing failed" }
+        # D11: updates are signed with the key in the repository secrets. CI's
+        # test build has no key; releases refuse to publish without the .sig
+        # (scripts/write-update-manifest.ps1).
+        if ($env:TAURI_SIGNING_PRIVATE_KEY) {
+          & ./ui/node_modules/.bin/tauri.cmd signer sign $exe.FullName
+          if ($LASTEXITCODE -ne 0) { throw "signing failed" }
+        } else {
+          Write-Host "No signing key: installer not signed (test build)"
+        }
         $version = if ("${{ inputs.version }}") { "${{ inputs.version }}" } else { (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq vetto-core | ForEach-Object version }
         "installer=$($exe.FullName)" >> $env:GITHUB_OUTPUT
         "sha256=$hash" >> $env:GITHUB_OUTPUT
