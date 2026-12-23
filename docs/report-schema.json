@@ -76,13 +76,14 @@
   ],
   "$defs": {
     "verdict": { "enum": ["nothing_found", "suspicious", "dangerous", "inconclusive"] },
-    "engineStatus": { "enum": ["completed", "partial", "not_configured", "offline", "quota_exhausted", "failed", "cancelled"] },
+    "engineStatus": { "enum": ["completed", "partial", "not_configured", "offline", "quota_exhausted", "failed", "cancelled", "off"] },
     "engine": {
       "type": "object",
       "additionalProperties": false,
       "required": ["status"],
       "properties": {
         "status": { "$ref": "#/$defs/engineStatus" },
+        "scope": { "enum": ["all", "executables", "off"], "description": "ClamAV only: which files it was set to check" },
         "version": { "type": ["string", "null"] },
         "databaseDate": { "type": ["string", "null"], "format": "date-time" },
         "durationMs": { "type": "integer", "minimum": 0, "description": "how long the engine ran" }

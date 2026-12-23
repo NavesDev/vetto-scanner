@@ -2,7 +2,7 @@
 //! Changing a value means changing the doc too and bumping [`RULES_VERSION`].
 
 /// Recorded in every report as `rulesVersion`.
-pub const RULES_VERSION: &str = "0.3.0-provisional";
+pub const RULES_VERSION: &str = "0.4.0-provisional";
 
 /// `specific_malware` labels from at least this many independent groups → dangerous.
 pub const DANGEROUS_SPECIFIC_GROUPS: u32 = 2;

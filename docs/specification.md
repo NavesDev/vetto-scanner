@@ -42,6 +42,8 @@ Uploading files to VirusTotal; real-time protection; quarantine or removal; sche
 | For | ROM, fan translation, patch, suspicious file | Game or program folder with many executables and DLLs |
 | Input | One or a few files, or one archive | One folder |
 | Local engines | ClamAV and Defender on everything | ClamAV and Defender; executables first, large data files later |
+
+ClamAV's files can be narrowed in Settings or with `vetto scan --clamav all|executables|off` (default `all`). `executables` keeps ClamAV on executables, scripts and archives; `off` leaves only Defender (and VirusTotal). Defender always checks every file, and the report records the setting (`engines.clamav.scope`).
 | VirusTotal | Hash of the file and of executables inside archives | Hash of executables, in priority order |
 | Extra analysis | Real type vs extension; hidden executable; double extension | Signature, system DLL name out of place, Steam emulator, scripts, installers |
 | Result | One verdict and its reasons | Folder verdict and per-file list |
@@ -78,6 +80,7 @@ ClamAV, Defender and VirusTotal each report one status:
 | `offline` | VirusTotal only: `--offline` was given |
 | `quota_exhausted` | VirusTotal only: persistent `429`; remaining files are gaps |
 | `failed` | System error from this engine; the scan has `status: "error"` |
+| `off` | ClamAV only: turned off in the settings (`--clamav off`) |
 | `cancelled` | The user cancelled |
 
 ### Report

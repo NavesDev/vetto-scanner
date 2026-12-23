@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { cancelScan, enginesStatus, inTauri, onProgress, scan, updateEngines, windowAction, type ModeChoice } from "./api";
 import { detectLang, type Lang } from "./shared/i18n";
-import type { EnginesStatus, Finding, Performance, ScanResult, SavedReport, Stage } from "./types";
+import type { ClamavScope, EnginesStatus, Finding, Performance, ScanResult, SavedReport, Stage } from "./types";
 import { Icon } from "./icons";
 import { LangContext, useT } from "./ui";
 import { Home } from "./screens/Home";
@@ -66,6 +66,14 @@ export function App() {
     localStorage.setItem("performance", p);
     setPerformanceState(p);
   };
+  const [clamav, setClamavState] = useState<ClamavScope>(() => {
+    const saved = localStorage.getItem("clamav");
+    return saved === "executables" || saved === "off" ? saved : "all";
+  });
+  const setClamav = (c: ClamavScope) => {
+    localStorage.setItem("clamav", c);
+    setClamavState(c);
+  };
   const [view, setView] = useState<View>({ name: "home" });
   const [stages, setStages] = useState<Stage[]>([]);
   const [cancelling, setCancelling] = useState(false);
@@ -110,7 +118,7 @@ export function App() {
     setFatal(null);
     setView({ name: "scanning", inputs: paths });
     try {
-      const result = await scan(paths, mode, offline, performance);
+      const result = await scan(paths, mode, offline, performance, clamav);
       setView({ name: "result", result });
     } catch (e) {
       // The command itself failed (not a scan error, which comes back as a report).
@@ -157,7 +165,7 @@ export function App() {
             <History onOpen={(s: SavedReport) => setView({ name: "result", result: { report: s.report, savedTo: s.path, saveError: null } })} />
           )}
           {view.name === "settings" && (
-            <Settings theme={theme} setTheme={setThemeState} setLang={setLangState} performance={performance} setPerformance={setPerformance} onKeyChange={refreshStatus} />
+            <Settings theme={theme} setTheme={setThemeState} setLang={setLangState} performance={performance} setPerformance={setPerformance} clamav={clamav} setClamav={setClamav} onKeyChange={refreshStatus} />
           )}
         </main>
       </div>

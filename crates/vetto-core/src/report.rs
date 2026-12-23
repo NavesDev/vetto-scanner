@@ -33,12 +33,29 @@ pub enum EngineStatus {
     QuotaExhausted,
     Failed,
     Cancelled,
+    /// Turned off in the settings.
+    Off,
+}
+
+/// Which files ClamAV checks. Defender checks every file either way; a file
+/// left out by this setting is not a gap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClamavScope {
+    #[default]
+    All,
+    /// Executables, scripts and archives: where malware hides, and quick to read.
+    Executables,
+    Off,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineReport {
     pub status: EngineStatus,
+    /// ClamAV only: which files it was set to check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<ClamavScope>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -332,6 +349,7 @@ mod tests {
     fn engine(status: EngineStatus) -> EngineReport {
         EngineReport {
             status,
+            scope: None,
             version: None,
             database_date: None,
             duration_ms: None,

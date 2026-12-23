@@ -19,8 +19,8 @@ use crate::error::{EngineId, Interrupt, SystemError, SystemErrorCode};
 use crate::inventory::{self, InventoryConfig, UniqueFile};
 use crate::platform::signature::{self, SignatureConfig};
 use crate::report::{
-    EngineReport, EngineStatus, Engines, Finding, Gap, Mode, Outcome, ReportParts, ScanReport,
-    Signature, Summary, VirusTotalReport,
+    ClamavScope, EngineReport, EngineStatus, Engines, Finding, Gap, Mode, Outcome, ReportParts,
+    ScanReport, Signature, Summary, VirusTotalReport,
 };
 use crate::verdict::evaluate::{Evidence, VtEvidence, evaluate};
 use crate::verdict::{Verdict, combine};
@@ -43,6 +43,7 @@ pub struct ScanConfig {
     /// 24-hour VirusTotal cache folder; `None` disables it.
     pub vt_cache: Option<PathBuf>,
     pub performance: Performance,
+    pub clamav_scope: ClamavScope,
     /// Folder for the scan log (`<timestamp>-<id>.log`); `None` writes none.
     pub log_dir: Option<PathBuf>,
 }
@@ -152,6 +153,7 @@ fn scan_id(started: i64, inputs: &[PathBuf]) -> String {
 fn engine(status: EngineStatus) -> EngineReport {
     EngineReport {
         status,
+        scope: None,
         version: None,
         database_date: None,
         duration_ms: None,
@@ -175,6 +177,19 @@ fn status_of(out: &EngineOutput) -> EngineStatus {
 /// Files whose signature means something: executables and scripts.
 fn wants_signature(f: &UniqueFile) -> bool {
     f.kind.is_executable() || matches!(f.kind, inventory::file_type::FileKind::Script(_))
+}
+
+/// Which files ClamAV checks under the user's setting.
+fn wants_clamav(scope: ClamavScope, kind: inventory::file_type::FileKind) -> bool {
+    use inventory::file_type::FileKind;
+    match scope {
+        ClamavScope::All => true,
+        ClamavScope::Executables => matches!(
+            kind,
+            FileKind::Executable { .. } | FileKind::Script(_) | FileKind::Archive(_)
+        ),
+        ClamavScope::Off => false,
+    }
 }
 
 fn wants_vt(mode: Mode, f: &UniqueFile) -> bool {
@@ -267,6 +282,7 @@ pub fn run(
             "performance": cfg.performance,
             "threads": threads(),
             "clamavWorkers": cfg.performance.clamav_workers(threads()),
+            "clamavScope": cfg.clamav_scope,
             "virustotal": svc.virustotal.is_some(),
         }),
     );
@@ -345,6 +361,12 @@ fn scan_into(
     };
 
     let main_paths: Vec<PathBuf> = inv.files.iter().map(|f| f.paths[0].clone()).collect();
+    let clam_paths: Vec<PathBuf> = inv
+        .files
+        .iter()
+        .filter(|f| wants_clamav(cfg.clamav_scope, f.kind))
+        .map(|f| f.paths[0].clone())
+        .collect();
     let vt_hashes: Vec<String> = inv
         .files
         .iter()
@@ -356,11 +378,12 @@ fn scan_into(
     let mut clam_cfg = cfg.clamav.clone();
     clam_cfg.workers = cfg.performance.clamav_workers(threads());
     let total = main_paths.len();
+    let clam_total = clam_paths.len();
     let clam_progress = |done: usize| {
         (svc.progress)(Stage::Progress {
             engine: EngineId::Clamav,
             done,
-            total,
+            total: clam_total,
         });
     };
     let def_progress = |done: usize| {
@@ -429,17 +452,25 @@ fn scan_into(
             .parallel_engines()
             .then(|| s.spawn(run_defender));
 
-        (svc.progress)(Stage::Clamav { files: total });
-        let version = clamav::version(&clam_cfg, stop)
-            .map_err(|i| failure.record(i, stop))
-            .ok();
-        let (clam_out, clam_ms) = timed(EngineId::Clamav, &|| {
-            version.as_ref()?;
-            clamav::scan(&clam_cfg, &main_paths, stop, &clam_progress)
+        // Nothing for ClamAV (turned off, or no executables): it does not start.
+        let (clam, clam_ms) = if clam_paths.is_empty() {
+            let none = EngineOutput {
+                results: std::collections::BTreeMap::new(),
+            };
+            (Some((none, None)), 0)
+        } else {
+            (svc.progress)(Stage::Clamav { files: clam_total });
+            let version = clamav::version(&clam_cfg, stop)
                 .map_err(|i| failure.record(i, stop))
-                .ok()
-        });
-        let clam = clam_out.zip(version);
+                .ok();
+            let (clam_out, clam_ms) = timed(EngineId::Clamav, &|| {
+                version.as_ref()?;
+                clamav::scan(&clam_cfg, &clam_paths, stop, &clam_progress)
+                    .map_err(|i| failure.record(i, stop))
+                    .ok()
+            });
+            (clam_out.zip(version).map(|(o, v)| (o, Some(v))), clam_ms)
+        };
         let (def, def_ms) = match def_thread {
             Some(t) => t.join().unwrap_or_else(|_| {
                 failure.record(
@@ -475,13 +506,22 @@ fn scan_into(
     };
     parts.engines.clamav = match &clam {
         Some((out, version)) => EngineReport {
-            status: status_of(out),
-            version: Some(version.clone()),
-            database_date: clamav::database_info(&cfg.clamav.database).map(|d| d.built_at),
-            duration_ms: Some(durations[0]),
+            status: if cfg.clamav_scope == ClamavScope::Off {
+                EngineStatus::Off
+            } else {
+                status_of(out)
+            },
+            scope: None,
+            version: version.clone(),
+            database_date: version
+                .as_ref()
+                .and_then(|_| clamav::database_info(&cfg.clamav.database))
+                .map(|d| d.built_at),
+            duration_ms: version.as_ref().map(|_| durations[0]),
         },
         None => engine(failed_or_cancelled(EngineId::Clamav)),
     };
+    parts.engines.clamav.scope = Some(cfg.clamav_scope);
     let clam = clam.map(|(out, _)| out);
     parts.engines.defender = engine(
         def.as_ref()
@@ -519,7 +559,12 @@ fn scan_into(
     let mut verdicts = Vec::new();
     for f in &inv.files {
         let main = &f.paths[0];
-        let (Some(c), Some(d)) = (clam.results.get(main), def.results.get(main)) else {
+        let c = if wants_clamav(cfg.clamav_scope, f.kind) {
+            clam.results.get(main).map(Some)
+        } else {
+            Some(None)
+        };
+        let (Some(c), Some(d)) = (c, def.results.get(main)) else {
             return Outcome::Error(
                 SystemError::new(
                     SystemErrorCode::Internal,
@@ -664,6 +709,7 @@ mod tests {
             vt_cache: None,
             performance: Performance::Light,
             log_dir: None,
+            clamav_scope: ClamavScope::All,
         }
     }
 
@@ -689,6 +735,60 @@ mod tests {
             serde_json::to_string(&Performance::Fast).unwrap(),
             "\"fast\""
         );
+    }
+
+    #[test]
+    fn clamav_scope_picks_the_files() {
+        use crate::inventory::file_type::{ArchiveKind, ExeFormat, FileKind, ScriptKind};
+        let exe = FileKind::Executable {
+            format: ExeFormat::Pe32Plus,
+            dll: true,
+        };
+        let kinds = [
+            exe,
+            FileKind::Script(ScriptKind::PowerShell),
+            FileKind::Archive(ArchiveKind::Zip),
+        ];
+        for k in kinds {
+            assert!(wants_clamav(ClamavScope::All, k));
+            assert!(wants_clamav(ClamavScope::Executables, k));
+            assert!(!wants_clamav(ClamavScope::Off, k));
+        }
+        assert!(wants_clamav(ClamavScope::All, FileKind::Data));
+        assert!(!wants_clamav(ClamavScope::Executables, FileKind::Data));
+        assert_eq!(ClamavScope::default(), ClamavScope::All);
+    }
+
+    /// With nothing for ClamAV to check it never starts: a missing clamscan
+    /// does not fail the scan, and the report says which setting was used.
+    #[test]
+    fn clamav_left_out_does_not_start() {
+        for (scope, status) in [
+            (ClamavScope::Off, EngineStatus::Off),
+            (ClamavScope::Executables, EngineStatus::Completed),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("a.txt"), b"a").unwrap();
+            let mut c = cfg(
+                dir.path().join("no-clamscan.exe"),
+                dir.path().to_path_buf(),
+                dir.path().join("no-mp.exe"),
+            );
+            c.clamav_scope = scope;
+            let r = run(
+                &[dir.path().to_path_buf()],
+                &c,
+                &svc(),
+                &AtomicBool::new(false),
+            );
+            assert_eq!(r.engines.clamav.status, status, "{scope:?}");
+            assert_eq!(r.engines.clamav.scope, Some(scope));
+            assert_eq!(r.engines.clamav.version, None);
+            // Defender is missing here: it still checks every file and fails.
+            assert_eq!(r.engines.defender.status, EngineStatus::Failed);
+            assert_eq!(r.status, ScanStatus::Error);
+            crate::schema_tests::assert_valid(&r);
+        }
     }
 
     #[test]

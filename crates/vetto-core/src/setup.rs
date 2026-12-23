@@ -72,6 +72,7 @@ pub fn scan_config(mode: Option<Mode>, offline: bool, performance: Performance) 
         vt_cache: Some(locations::vt_cache()),
         performance,
         log_dir: Some(locations::logs()),
+        clamav_scope: crate::report::ClamavScope::All,
     }
 }
 

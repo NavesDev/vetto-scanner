@@ -18,7 +18,7 @@ use vetto_core::engines::virustotal::client::ApiKey;
 use vetto_core::error::EngineId;
 use vetto_core::locations::reports as reports_dir;
 use vetto_core::platform::credentials;
-use vetto_core::report::Mode;
+use vetto_core::report::{ClamavScope, Mode};
 use vetto_core::scan::{self, Performance, Services, Stage};
 use vetto_core::setup::{self, vt_key};
 use vetto_core::store;
@@ -53,6 +53,11 @@ enum Command {
         /// slowest), balanced (up to 3) or fast (up to 6, ~1 GB of RAM each).
         #[arg(long, value_enum, default_value_t = PerformanceArg::Balanced)]
         performance: PerformanceArg,
+        /// Which files ClamAV checks: all, executables (executables, scripts and
+        /// archives; much faster on big game folders) or off. Defender always
+        /// checks every file.
+        #[arg(long, value_enum, default_value_t = ClamavArg::All)]
+        clamav: ClamavArg,
     },
     /// Read saved reports.
     Report {
@@ -81,6 +86,23 @@ enum PerformanceArg {
     Light,
     Balanced,
     Fast,
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum ClamavArg {
+    All,
+    Executables,
+    Off,
+}
+
+impl From<ClamavArg> for ClamavScope {
+    fn from(c: ClamavArg) -> Self {
+        match c {
+            ClamavArg::All => Self::All,
+            ClamavArg::Executables => Self::Executables,
+            ClamavArg::Off => Self::Off,
+        }
+    }
 }
 
 impl From<PerformanceArg> for Performance {
@@ -303,6 +325,7 @@ fn scan_cmd(
     json: bool,
     offline: bool,
     performance: PerformanceArg,
+    clamav: ClamavArg,
 ) -> ExitCode {
     let mut inputs = Vec::new();
     for p in paths {
@@ -337,7 +360,8 @@ fn scan_cmd(
         ModeArg::Simple => Some(Mode::Simple),
         ModeArg::Composite => Some(Mode::Composite),
     };
-    let cfg = setup::scan_config(mode, offline, performance.into());
+    let mut cfg = setup::scan_config(mode, offline, performance.into());
+    cfg.clamav_scope = clamav.into();
     // Last tenth printed per engine (ClamAV, Defender), so progress stays short.
     let tenths = [AtomicUsize::new(usize::MAX), AtomicUsize::new(usize::MAX)];
     let progress = |s: Stage| {
@@ -482,7 +506,8 @@ fn main() -> ExitCode {
             json,
             offline,
             performance,
-        } => return scan_cmd(&paths, mode, json, offline, performance),
+            clamav,
+        } => return scan_cmd(&paths, mode, json, offline, performance, clamav),
         Command::Report { action } => return report_cmd(action),
         Command::Config { action } => return config_cmd(action),
         Command::Engines { action } => return engines_cmd(action),
@@ -514,6 +539,8 @@ mod tests {
             "simple",
             "--performance",
             "fast",
+            "--clamav",
+            "executables",
         ])
         .unwrap();
         match cli.command {
@@ -523,8 +550,10 @@ mod tests {
                 offline,
                 mode,
                 performance,
+                clamav,
             } => {
                 assert!(matches!(performance, PerformanceArg::Fast));
+                assert!(matches!(clamav, ClamavArg::Executables));
                 assert_eq!(paths, vec![PathBuf::from("a b.zip")]);
                 assert!(json && offline);
                 assert!(matches!(mode, ModeArg::Simple));

@@ -5,7 +5,7 @@ export type Verdict = "nothing_found" | "suspicious" | "dangerous" | "inconclusi
 export type ScanStatus = "completed" | "error" | "cancelled";
 export type Mode = "simple" | "composite";
 export type EngineStatus =
-  | "completed" | "partial" | "not_configured" | "offline" | "quota_exhausted" | "failed" | "cancelled";
+  | "completed" | "partial" | "not_configured" | "offline" | "quota_exhausted" | "failed" | "cancelled" | "off";
 export type Signature = "valid" | "unsigned" | "invalid" | "altered" | "unknown";
 export type Observation = "probable_false_positive" | "crack_behaviour" | "old_analysis";
 export type ReasonSource = "clamav" | "defender" | "virustotal" | "static";
@@ -52,6 +52,8 @@ export interface Gap {
 
 export interface EngineReport {
   status: EngineStatus;
+  /** ClamAV only. */
+  scope?: ClamavScope;
   version?: string;
   databaseDate?: string;
 }
@@ -112,3 +114,6 @@ export interface EnginesStatus {
 
 /** How much of the computer a scan may use (core: scan::Performance). */
 export type Performance = "light" | "balanced" | "fast";
+
+/** Which files ClamAV checks (core: report::ClamavScope). Defender checks all of them. */
+export type ClamavScope = "all" | "executables" | "off";

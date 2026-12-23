@@ -1,8 +1,8 @@
 //! Human-readable output. Renders the core's report; decides nothing.
 
 use vetto_core::report::{
-    EngineStatus, Finding, Observation, Reason, ReasonCategory, ReasonSource, ScanReport,
-    ScanStatus,
+    ClamavScope, EngineStatus, Finding, Observation, Reason, ReasonCategory, ReasonSource,
+    ScanReport, ScanStatus,
 };
 use vetto_core::verdict::Verdict;
 
@@ -110,6 +110,7 @@ fn status(s: EngineStatus) -> &'static str {
         EngineStatus::QuotaExhausted => "quota exhausted",
         EngineStatus::Failed => "failed",
         EngineStatus::Cancelled => "cancelled",
+        EngineStatus::Off => "off",
     }
 }
 
@@ -247,10 +248,15 @@ pub fn human(r: &ScanReport) -> String {
     }
     let vt = &r.engines.virustotal;
     out.push_str(&format!(
-        "Files: {} ({} unique). Engines: ClamAV {}, Defender {}, VirusTotal {}",
+        "Files: {} ({} unique). Engines: ClamAV {}{}, Defender {}, VirusTotal {}",
         r.summary.files,
         r.summary.unique_files,
         status(r.engines.clamav.status),
+        if r.engines.clamav.scope == Some(ClamavScope::Executables) {
+            " (executables, scripts and archives only)"
+        } else {
+            ""
+        },
         status(r.engines.defender.status),
         status(vt.status)
     ));

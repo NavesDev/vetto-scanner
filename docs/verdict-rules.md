@@ -1,6 +1,6 @@
 # Verdict rules
 
-**Rules version: `0.3.0-provisional`.** Recorded in every report as `rulesVersion`.
+**Rules version: `0.4.0-provisional`.** Recorded in every report as `rulesVersion`.
 
 This is the **only** place where thresholds and weights live. Code reads them from `crates/vetto-core/src/verdict/rules.rs`, which mirrors this file; a test checks that the constants below match. Changing a threshold means changing both, bumping `rulesVersion`, and re-running the calibration cases. Architecture decision D5.
 
@@ -18,7 +18,7 @@ No AI in the core. An agent may read the JSON report and give an opinion, but it
 
 **Precedence:** dangerous > suspicious > inconclusive > nothing found. A folder's verdict is the highest verdict among its files plus any folder-level gap. Gaps are listed even when the verdict is something else. A gap makes a file inconclusive unless it is in `INFORMATIVE_GAPS` (below).
 
-**Required engines:** ClamAV and Defender, always. VirusTotal when a key is configured and `--offline` is not set. A required engine that did not run for a file is a gap for that file, unless it is a system error (then the scan stops).
+**Required engines:** Defender, always. ClamAV on the files its setting covers (`engines.clamav.scope`): `all` (default) every file, `executables` only executables, scripts and archives, `off` none. A file the setting leaves out is not a gap: Defender's answer decides it, and a Defender gap still makes it inconclusive (since `0.4.0`). VirusTotal when a key is configured and `--offline` is not set. A required engine that did not run for a file is a gap for that file, unless it is a system error (then the scan stops).
 
 ## Signals
 
@@ -106,6 +106,8 @@ The folder holding all of these is **suspicious**, with the gaps listed.
 Only `OnlineFix64.dll` has a recorded-shape fixture (synthetic, see the file); the other cases are built in `verdict/evaluate.rs` tests from the counts above. Replace them with recorded responses once a key is available.
 
 ## Interpretations in the code (confirm)
+
+- **ClamAV can be narrowed or turned off** (`0.4.0`): asked for by the user (2026-12-23) to make big game folders faster. On a 114 GB game ClamAV found nothing that Defender, VirusTotal or the static checks had not, while it took 58 of 73 minutes, mostly on texture and audio files that ended up inconclusive anyway. The default stays `all`; the report always records the setting.
 
 - **VirusTotal engine gaps are informative** (`0.3.0`): `timeout`, `failure` and `type-unsupported` from a few engines stay listed as `vt_engine_gaps` but no longer make the file inconclusive. Reason: a signed `notepad.exe` came back 0/68 with 1 failure and 4 unsupported (2026-12-22), so with 0.2.0 almost every looked-up file was inconclusive.
 

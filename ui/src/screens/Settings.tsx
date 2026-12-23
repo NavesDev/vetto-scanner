@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { clearKey, enginesStatus, setKey, updateEngines } from "../api";
 import type { Lang } from "../shared/i18n";
-import type { EnginesStatus, Performance } from "../types";
+import type { ClamavScope, EnginesStatus, Performance } from "../types";
 import { formatDate } from "../format";
 import { useT } from "../ui";
 
@@ -13,6 +13,8 @@ export function Settings(props: {
   setLang: (l: Lang) => void;
   performance: Performance;
   setPerformance: (p: Performance) => void;
+  clamav: ClamavScope;
+  setClamav: (c: ClamavScope) => void;
   onKeyChange: () => void;
 }) {
   const { t, lang } = useT();
@@ -105,6 +107,18 @@ export function Settings(props: {
           <div className="seg glass" role="group" aria-label={t("settings.performance")}>
             {(["light", "balanced", "fast"] as const).map((p) => (
               <button key={p} aria-pressed={props.performance === p} onClick={() => props.setPerformance(p)}>{t(`settings.performance.${p}`)}</button>
+            ))}
+          </div>
+        </div>
+        <div className="set">
+          <span>
+            {t("settings.clamav")}
+            <br />
+            <span className="small mut">{t(`settings.clamav.${props.clamav}.hint`)}</span>
+          </span>
+          <div className="seg glass" role="group" aria-label={t("settings.clamav")}>
+            {(["all", "executables", "off"] as const).map((c) => (
+              <button key={c} aria-pressed={props.clamav === c} onClick={() => props.setClamav(c)}>{t(`settings.clamav.${c}`)}</button>
             ))}
           </div>
         </div>

@@ -23,7 +23,8 @@ pub enum VtEvidence<'a> {
 
 #[derive(Debug, Clone, Copy)]
 pub struct Evidence<'a> {
-    pub clamav: &'a FileOutcome,
+    /// `None`: ClamAV was set not to check this file (not a gap).
+    pub clamav: Option<&'a FileOutcome>,
     pub defender: &'a FileOutcome,
     pub virustotal: VtEvidence<'a>,
     /// From the inventory (name tricks, system DLL name, Steam DLL, protector).
@@ -282,14 +283,20 @@ pub fn evaluate(e: &Evidence<'_>) -> FileVerdict {
     let mut verdicts = Vec::new();
 
     // Local engines.
-    let (v, strong_c) = local(
-        ReasonSource::Clamav,
-        GapEngine::Clamav,
-        e.clamav,
-        e.scanned_at,
-        &mut out,
-    );
-    verdicts.push(v);
+    let strong_c = match e.clamav {
+        Some(c) => {
+            let (v, strong) = local(
+                ReasonSource::Clamav,
+                GapEngine::Clamav,
+                c,
+                e.scanned_at,
+                &mut out,
+            );
+            verdicts.push(v);
+            strong
+        }
+        None => false,
+    };
     let (v, strong_d) = local(
         ReasonSource::Defender,
         GapEngine::Defender,
@@ -487,7 +494,7 @@ mod tests {
         sig: Signature,
     ) -> FileVerdict {
         evaluate(&Evidence {
-            clamav,
+            clamav: Some(clamav),
             defender: &FileOutcome::Clean,
             virustotal: vt,
             static_signals: signals,
@@ -647,6 +654,33 @@ mod tests {
             .verdict,
             Verdict::Dangerous
         );
+    }
+
+    /// A file ClamAV was set to skip rests on Defender: no gap of its own,
+    /// and a Defender gap still makes it inconclusive.
+    #[test]
+    fn file_left_out_of_clamav_rests_on_defender() {
+        let base = |defender: &FileOutcome| {
+            evaluate(&Evidence {
+                clamav: None,
+                defender,
+                virustotal: VtEvidence::NotUsed,
+                static_signals: &[],
+                signature: Signature::Unknown,
+                scanned_at: AT,
+            })
+        };
+        let v = base(&FileOutcome::Clean);
+        assert_eq!(v.verdict, Verdict::NothingFound);
+        assert!(v.gaps.is_empty());
+        let v = base(&detected("Trojan:Win32/Lumma.RPX!MTB"));
+        assert_eq!(v.verdict, Verdict::Dangerous);
+        let v = base(&FileOutcome::Gap {
+            reason: GapReason::PasswordProtected,
+            detail: "x".into(),
+        });
+        assert_eq!(v.verdict, Verdict::Inconclusive);
+        assert_eq!(v.gaps[0].engine, GapEngine::Defender);
     }
 
     #[test]

@@ -55,7 +55,9 @@ export function Result(props: {
 
       <div className="engines">
         <EngineCard name="engine.clamav" status={r.engines.clamav.status}
-          hint={r.engines.clamav.databaseDate ? t("engine.hint.clamavDb", { date: formatDate(r.engines.clamav.databaseDate, lang) }) : r.engines.clamav.version ?? ""} />
+          hint={r.engines.clamav.scope === "executables" ? t("engine.hint.clamavExecutables")
+            : r.engines.clamav.status === "off" ? t("engine.hint.clamavOff")
+            : r.engines.clamav.databaseDate ? t("engine.hint.clamavDb", { date: formatDate(r.engines.clamav.databaseDate, lang) }) : r.engines.clamav.version ?? ""} />
         <EngineCard name="engine.defender" status={r.engines.defender.status} hint={t("engine.hint.defender")} />
         <EngineCard name="engine.virustotal" status={r.engines.virustotal.status} hint={t("engine.hint.virustotal")} />
       </div>

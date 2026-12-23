@@ -84,8 +84,12 @@ const BATCH_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const MIN_RATE: u64 = 4 * 1024 * 1024;
 
 /// Splits files into batches whose command line stays under the limit and
-/// whose total size stays under [`BATCH_BYTES`]. `size` gives each file's size.
-fn batches<'a>(files: &'a [PathBuf], size: &dyn Fn(&Path) -> u64) -> Vec<(&'a [PathBuf], u64)> {
+/// whose total size stays under `limit`. `size` gives each file's size.
+fn batches<'a>(
+    files: &'a [PathBuf],
+    size: &dyn Fn(&Path) -> u64,
+    limit: u64,
+) -> Vec<(&'a [PathBuf], u64)> {
     let mut out = Vec::new();
     let mut start = 0;
     let mut len = 0;
@@ -93,7 +97,7 @@ fn batches<'a>(files: &'a [PathBuf], size: &dyn Fn(&Path) -> u64) -> Vec<(&'a [P
     for (i, f) in files.iter().enumerate() {
         let n = arg_path(f).len() + 3;
         let b = size(f);
-        if i > start && (len + n > MAX_ARGS_CHARS || bytes.saturating_add(b) > BATCH_BYTES) {
+        if i > start && (len + n > MAX_ARGS_CHARS || bytes.saturating_add(b) > limit) {
             out.push((&files[start..i], bytes));
             start = i;
             len = 0;
@@ -107,6 +111,16 @@ fn batches<'a>(files: &'a [PathBuf], size: &dyn Fn(&Path) -> u64) -> Vec<(&'a [P
     }
     out
 }
+
+/// Bytes per batch for `workers` processes: at most [`BATCH_BYTES`], and small
+/// enough that every process gets work (a 700 MB set of executables would
+/// otherwise be one batch on one process). Never below [`MIN_BATCH`], so tiny
+/// folders do not pay the ~20 s database load many times.
+fn batch_limit(total: u64, workers: usize) -> u64 {
+    (total / workers.max(1) as u64).clamp(MIN_BATCH, BATCH_BYTES)
+}
+
+const MIN_BATCH: u64 = 64 * 1024 * 1024;
 
 /// The base time (database load) plus the batch's bytes at [`MIN_RATE`].
 fn batch_timeout(base: Duration, bytes: u64) -> Duration {
@@ -341,11 +355,13 @@ pub fn scan(
     // Largest files first, so the slow ones start early and workers finish together.
     let mut small = small;
     small.sort_by_cached_key(|f| std::cmp::Reverse(file_size(f)));
-    let queue = Mutex::new(batches(&small, &file_size).into_iter().enumerate());
+    let workers = cfg.workers.max(1);
+    let total: u64 = small.iter().map(|f| file_size(f)).sum();
+    let limit = batch_limit(total, workers);
+    let queue = Mutex::new(batches(&small, &file_size, limit).into_iter().enumerate());
     let results = Mutex::new((all, None::<Interrupt>));
     // A worker that fails sets this so the others stop taking batches.
     let failed = AtomicBool::new(false);
-    let workers = cfg.workers.max(1);
     std::thread::scope(|s| {
         for worker in 0..workers {
             let (queue, results, failed) = (&queue, &results, &failed);
@@ -731,7 +747,7 @@ mod tests {
         let files: Vec<PathBuf> = (0..500)
             .map(|i| p(&format!(r"C:\{}\{i}.dll", "x".repeat(200))))
             .collect();
-        let b = batches(&files, &|_| 0);
+        let b = batches(&files, &|_| 0, BATCH_BYTES);
         assert!(b.len() > 1);
         assert_eq!(b.iter().map(|x| x.0.len()).sum::<usize>(), 500);
         for (batch, _) in b {
@@ -743,14 +759,22 @@ mod tests {
     fn batches_respect_the_byte_limit_and_time_grows_with_size() {
         let files: Vec<PathBuf> = (0..5).map(|i| p(&format!(r"C:\t\{i}.pak"))).collect();
         let gib = 1024 * 1024 * 1024;
-        let b = batches(&files, &|_| 2 * gib);
+        let b = batches(&files, &|_| 2 * gib, BATCH_BYTES);
         assert_eq!(
             b.iter().map(|x| x.0.len()).collect::<Vec<_>>(),
             vec![2, 2, 1]
         );
         assert_eq!(b[0].1, 4 * gib);
         // One file over the limit still gets its own batch.
-        assert_eq!(batches(&files[..1], &|_| 5 * gib).len(), 1);
+        assert_eq!(batches(&files[..1], &|_| 5 * gib, BATCH_BYTES).len(), 1);
+        // Every process gets work: 700 MB over 3 processes, not one batch.
+        let mib = 1024 * 1024;
+        assert_eq!(batch_limit(700 * mib, 3), 700 * mib / 3);
+        let many: Vec<PathBuf> = (0..41).map(|i| p(&format!(r"C:\t\{i}.dll"))).collect();
+        assert!(batches(&many, &|_| 17 * mib, batch_limit(41 * 17 * mib, 3)).len() >= 3);
+        assert_eq!(batch_limit(10 * mib, 3), MIN_BATCH);
+        assert_eq!(batch_limit(100 * gib, 3), BATCH_BYTES);
+        assert_eq!(batch_limit(gib, 0), gib);
         let base = Duration::from_secs(600);
         assert_eq!(batch_timeout(base, 0), base);
         assert_eq!(

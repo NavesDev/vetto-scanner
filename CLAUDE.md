@@ -38,6 +38,7 @@ $env:VETTO_REPORTS_DIR = "C:\path\to\reports" # default: %LOCALAPPDATA%\Vetto\re
 $env:VETTO_CACHE_DIR = "C:\path\to\cache"     # default: %LOCALAPPDATA%\Vetto\cache (VirusTotal answers, 24 h)
 $env:VETTO_LOGS_DIR = "C:\path\to\logs"       # default: %LOCALAPPDATA%\Vetto\logs (one JSON-lines log per scan, newest 50)
 cargo run -p vetto-cli -- scan <path> --performance light   # light | balanced (default) | fast: ClamAV processes at once
+cargo run -p vetto-cli -- scan <path> --clamav executables   # all (default) | executables | off: which files ClamAV checks
 $env:VT_API_KEY = "..."                         # overrides the key stored by `vetto config set-key`; never logged
 $env:VETTO_KEYRING_TEST = "1"                   # lets one test write and remove a test entry in Credential Manager
 $env:VETTO_VT_TEST = "1"                        # tests/virustotal_real.rs: 3 real hash lookups (EICAR hash, unknown hash, quota)
