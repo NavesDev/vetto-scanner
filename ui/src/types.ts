@@ -88,6 +88,7 @@ export type Stage =
   | { stage: "signatures"; files: number }
   | { stage: "clamav"; files: number }
   | { stage: "defender"; files: number }
+  | { stage: "progress"; engine: "clamav" | "defender"; done: number; total: number }
   | { stage: "virus_total"; hashes: number }
   | { stage: "warning"; message: string }
   | { stage: "verdict" };
@@ -108,3 +109,6 @@ export interface EnginesStatus {
   defender: { mpcmdrun: string; found: boolean };
   virustotal: { keySource: "environment" | "credential_manager" | null };
 }
+
+/** How much of the computer a scan may use (core: scan::Performance). */
+export type Performance = "light" | "balanced" | "fast";

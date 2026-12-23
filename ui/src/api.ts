@@ -1,6 +1,6 @@
 // The only place that talks to the core (through Tauri commands). In a plain
 // browser (UI development) it answers with sample data instead.
-import type { EnginesStatus, SavedReport, ScanResult, Stage } from "./types";
+import type { EnginesStatus, Performance, SavedReport, ScanResult, Stage } from "./types";
 import { sampleEngines, sampleHistory, sampleReport } from "./mock";
 
 export const inTauri = (): boolean => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -12,12 +12,12 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 
 export type ModeChoice = "auto" | "simple" | "composite";
 
-export async function scan(paths: string[], mode: ModeChoice, offline: boolean): Promise<ScanResult> {
+export async function scan(paths: string[], mode: ModeChoice, offline: boolean, performance: Performance): Promise<ScanResult> {
   if (!inTauri()) {
     await new Promise((r) => setTimeout(r, 1200));
     return { report: { ...sampleReport, input: paths }, savedTo: sampleHistory[0].path, saveError: null };
   }
-  return call<ScanResult>("scan", { paths, mode, offline });
+  return call<ScanResult>("scan", { paths, mode, offline, performance });
 }
 
 export async function cancelScan(): Promise<void> {

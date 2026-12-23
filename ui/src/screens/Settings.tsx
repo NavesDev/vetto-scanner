@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { clearKey, enginesStatus, setKey, updateEngines } from "../api";
 import type { Lang } from "../shared/i18n";
-import type { EnginesStatus } from "../types";
+import type { EnginesStatus, Performance } from "../types";
 import { formatDate } from "../format";
 import { useT } from "../ui";
 
@@ -11,6 +11,8 @@ export function Settings(props: {
   theme: Theme;
   setTheme: (t: Theme) => void;
   setLang: (l: Lang) => void;
+  performance: Performance;
+  setPerformance: (p: Performance) => void;
   onKeyChange: () => void;
 }) {
   const { t, lang } = useT();
@@ -93,6 +95,18 @@ export function Settings(props: {
           <span className={`pill ${status?.defender.found ? "v-g" : "v-r"}`}>
             {status ? (status.defender.found ? t("settings.defender.ok") : t("settings.defender.missing")) : ""}
           </span>
+        </div>
+        <div className="set">
+          <span>
+            {t("settings.performance")}
+            <br />
+            <span className="small mut">{t(`settings.performance.${props.performance}.hint`)}</span>
+          </span>
+          <div className="seg glass" role="group" aria-label={t("settings.performance")}>
+            {(["light", "balanced", "fast"] as const).map((p) => (
+              <button key={p} aria-pressed={props.performance === p} onClick={() => props.setPerformance(p)}>{t(`settings.performance.${p}`)}</button>
+            ))}
+          </div>
         </div>
         <div className="set">
           <span>{t("settings.theme")}</span>

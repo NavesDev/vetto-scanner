@@ -9,16 +9,17 @@ mod render;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use clap::{Parser, Subcommand, ValueEnum};
 use vetto_core::clock::SystemClock;
 use vetto_core::engines::freshclam;
 use vetto_core::engines::virustotal::client::ApiKey;
+use vetto_core::error::EngineId;
 use vetto_core::locations::reports as reports_dir;
 use vetto_core::platform::credentials;
 use vetto_core::report::Mode;
-use vetto_core::scan::{self, Services, Stage};
+use vetto_core::scan::{self, Performance, Services, Stage};
 use vetto_core::setup::{self, vt_key};
 use vetto_core::store;
 use vetto_core::verdict::exit_code;
@@ -48,6 +49,10 @@ enum Command {
         /// Skip VirusTotal; local engines only.
         #[arg(long)]
         offline: bool,
+        /// How much of the computer to use: light (1 ClamAV process, the
+        /// slowest), balanced (up to 3) or fast (up to 6, ~1 GB of RAM each).
+        #[arg(long, value_enum, default_value_t = PerformanceArg::Balanced)]
+        performance: PerformanceArg,
     },
     /// Read saved reports.
     Report {
@@ -69,6 +74,23 @@ enum Command {
         #[command(subcommand)]
         action: ConfigAction,
     },
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug)]
+enum PerformanceArg {
+    Light,
+    Balanced,
+    Fast,
+}
+
+impl From<PerformanceArg> for Performance {
+    fn from(p: PerformanceArg) -> Self {
+        match p {
+            PerformanceArg::Light => Self::Light,
+            PerformanceArg::Balanced => Self::Balanced,
+            PerformanceArg::Fast => Self::Fast,
+        }
+    }
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug)]
@@ -275,7 +297,13 @@ fn report_cmd(action: ReportAction) -> ExitCode {
     ExitCode::from(saved.report.exit_code())
 }
 
-fn scan_cmd(paths: &[PathBuf], mode: ModeArg, json: bool, offline: bool) -> ExitCode {
+fn scan_cmd(
+    paths: &[PathBuf],
+    mode: ModeArg,
+    json: bool,
+    offline: bool,
+    performance: PerformanceArg,
+) -> ExitCode {
     let mut inputs = Vec::new();
     for p in paths {
         match std::path::absolute(p) {
@@ -309,8 +337,22 @@ fn scan_cmd(paths: &[PathBuf], mode: ModeArg, json: bool, offline: bool) -> Exit
         ModeArg::Simple => Some(Mode::Simple),
         ModeArg::Composite => Some(Mode::Composite),
     };
-    let cfg = setup::scan_config(mode, offline);
+    let cfg = setup::scan_config(mode, offline, performance.into());
+    // Last tenth printed per engine (ClamAV, Defender), so progress stays short.
+    let tenths = [AtomicUsize::new(usize::MAX), AtomicUsize::new(usize::MAX)];
     let progress = |s: Stage| {
+        if let Stage::Progress {
+            engine,
+            done,
+            total,
+        } = &s
+        {
+            let slot = &tenths[usize::from(*engine != EngineId::Clamav)];
+            let tenth = if *total == 0 { 10 } else { done * 10 / total };
+            if slot.swap(tenth, Ordering::Relaxed) == tenth {
+                return;
+            }
+        }
         let msg = match s {
             Stage::Inventory => "Listing files…".to_owned(),
             Stage::Signatures { files } => format!("Signatures: checking {files} file(s)…"),
@@ -318,6 +360,18 @@ fn scan_cmd(paths: &[PathBuf], mode: ModeArg, json: bool, offline: bool) -> Exit
             Stage::Defender { files } => format!("Defender: checking {files} file(s)…"),
             Stage::VirusTotal { hashes } => {
                 format!("VirusTotal: looking up {hashes} hash(es), 4 per minute…")
+            }
+            Stage::Progress {
+                engine,
+                done,
+                total,
+            } => {
+                let name = if engine == EngineId::Clamav {
+                    "ClamAV"
+                } else {
+                    "Defender"
+                };
+                format!("{name}: {done} of {total} file(s) done")
             }
             Stage::Verdict => "Deciding verdicts…".to_owned(),
             Stage::Warning { message } => format!("warning: {}", render::esc(&message)),
@@ -353,7 +407,18 @@ fn scan_cmd(paths: &[PathBuf], mode: ModeArg, json: bool, offline: bool) -> Exit
         println!("Report id: {}", report.id);
     }
     match saved {
-        Ok(p) => eprintln!("Report: {}", render::esc(&p.to_string_lossy())),
+        Ok(p) => {
+            eprintln!("Report: {}", render::esc(&p.to_string_lossy()));
+            if let Some(stem) = p.file_stem() {
+                let log = cfg
+                    .log_dir
+                    .as_ref()
+                    .map(|d| d.join(stem).with_extension("log"));
+                if let Some(log) = log.filter(|l| l.is_file()) {
+                    eprintln!("Log: {}", render::esc(&log.to_string_lossy()));
+                }
+            }
+        }
         Err(e) => {
             // D9: the report must exist; without it the scan is an error.
             eprintln!("vetto: {}", render::esc(&e.message));
@@ -416,7 +481,8 @@ fn main() -> ExitCode {
             mode,
             json,
             offline,
-        } => return scan_cmd(&paths, mode, json, offline),
+            performance,
+        } => return scan_cmd(&paths, mode, json, offline, performance),
         Command::Report { action } => return report_cmd(action),
         Command::Config { action } => return config_cmd(action),
         Command::Engines { action } => return engines_cmd(action),
@@ -446,6 +512,8 @@ mod tests {
             "--offline",
             "--mode",
             "simple",
+            "--performance",
+            "fast",
         ])
         .unwrap();
         match cli.command {
@@ -454,7 +522,9 @@ mod tests {
                 json,
                 offline,
                 mode,
+                performance,
             } => {
+                assert!(matches!(performance, PerformanceArg::Fast));
                 assert_eq!(paths, vec![PathBuf::from("a b.zip")]);
                 assert!(json && offline);
                 assert!(matches!(mode, ModeArg::Simple));

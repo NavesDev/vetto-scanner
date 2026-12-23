@@ -85,7 +85,48 @@ pub fn run_tool(
     run_inner(None, program, args, Some(input), timeout, cancel)
 }
 
+/// Runs the process and writes one `process` event to the scan log: what ran,
+/// for how long, and how it ended (with the start of its error output).
 fn run_inner(
+    engine: Option<EngineId>,
+    program: &Path,
+    args: &[OsString],
+    input: Option<Vec<u8>>,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<ProcessOutput, Interrupt> {
+    let started = Instant::now();
+    let r = run_process(engine, program, args, input, timeout, cancel);
+    let name = program
+        .file_name()
+        .map_or_else(|| program.to_string_lossy(), |n| n.to_string_lossy())
+        .into_owned();
+    let mut ev = serde_json::json!({
+        "engine": engine,
+        "program": name,
+        "args": args.len(),
+        "durationMs": started.elapsed().as_millis() as u64,
+        "timeoutS": timeout.as_secs(),
+    });
+    match &r {
+        Ok(o) => {
+            ev["exitCode"] = serde_json::json!(o.code);
+            ev["stdoutBytes"] = serde_json::json!(o.stdout.len());
+            if !o.stderr.is_empty() {
+                ev["stderr"] = serde_json::json!(crate::obs::text(&o.stderr));
+            }
+        }
+        Err(Interrupt::Cancelled) => ev["outcome"] = serde_json::json!("cancelled"),
+        Err(Interrupt::Failed(e)) => {
+            ev["outcome"] = serde_json::json!("failed");
+            ev["error"] = serde_json::json!({ "code": e.code, "message": e.message });
+        }
+    }
+    crate::obs::event("process", ev);
+    r
+}
+
+fn run_process(
     engine: Option<EngineId>,
     program: &Path,
     args: &[OsString],

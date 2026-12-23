@@ -17,7 +17,7 @@ use crate::locations;
 use crate::platform::credentials;
 use crate::platform::signature::SignatureConfig;
 use crate::report::Mode;
-use crate::scan::{ScanConfig, VtUnused};
+use crate::scan::{Performance, ScanConfig, VtUnused};
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
@@ -57,7 +57,7 @@ pub fn freshclam_config() -> FreshclamConfig {
 /// The scan configuration with the default locations. `mode: None` lets the
 /// core pick simple or composite. `offline` records why VirusTotal is unused
 /// when no client is given.
-pub fn scan_config(mode: Option<Mode>, offline: bool) -> ScanConfig {
+pub fn scan_config(mode: Option<Mode>, offline: bool, performance: Performance) -> ScanConfig {
     ScanConfig {
         clamav: clamav_config(),
         defender: DefenderConfig::default(),
@@ -70,6 +70,8 @@ pub fn scan_config(mode: Option<Mode>, offline: bool) -> ScanConfig {
             VtUnused::NotConfigured
         },
         vt_cache: Some(locations::vt_cache()),
+        performance,
+        log_dir: Some(locations::logs()),
     }
 }
 

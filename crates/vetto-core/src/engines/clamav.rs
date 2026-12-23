@@ -11,7 +11,8 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::process::{self, ProcessOutput};
@@ -31,6 +32,8 @@ pub struct ClamavConfig {
     pub max_size_mib: u32,
     /// Per batch, for the database load; each batch adds time for its bytes.
     pub timeout: Duration,
+    /// clamscan processes run at once (each loads the database: ~1 GB of RAM).
+    pub workers: usize,
 }
 
 impl ClamavConfig {
@@ -42,6 +45,7 @@ impl ClamavConfig {
             // option says (it warns and reads only that much): 2047 MiB is the real ceiling.
             max_size_mib: 2047,
             timeout: Duration::from_secs(10 * 60),
+            workers: 1,
         }
     }
 }
@@ -293,11 +297,14 @@ fn split_by_size(files: &[PathBuf], max_mib: u32) -> (Vec<PathBuf>, Vec<PathBuf>
         .partition(|f| std::fs::metadata(f).map_or(true, |m| m.len() <= limit))
 }
 
-/// Scans `files` (absolute paths of regular files) in batches.
+/// Scans `files` (absolute paths of regular files) in batches, with up to
+/// `cfg.workers` clamscan processes at once. `progress` gets the number of
+/// files done after each batch.
 pub fn scan(
     cfg: &ClamavConfig,
     files: &[PathBuf],
     cancel: &AtomicBool,
+    progress: &(dyn Fn(usize) + Sync),
 ) -> Result<EngineOutput, Interrupt> {
     if !cfg.database.is_dir() {
         return Err(SystemError::new(
@@ -325,24 +332,93 @@ pub fn scan(
             },
         );
     }
-    let files = small.as_slice();
-    for (batch, bytes) in batches(files, &file_size) {
-        let mut args = base_args(cfg);
-        for f in batch {
-            if !f.is_absolute() {
-                return Err(SystemError::new(
-                    SystemErrorCode::Internal,
-                    "relative path given to clamav",
-                )
-                .into());
-            }
-            args.push(arg_path(f).into());
+    if small.iter().any(|f| !f.is_absolute()) {
+        return Err(
+            SystemError::new(SystemErrorCode::Internal, "relative path given to clamav").into(),
+        );
+    }
+    progress(all.results.len());
+    // Largest files first, so the slow ones start early and workers finish together.
+    let mut small = small;
+    small.sort_by_cached_key(|f| std::cmp::Reverse(file_size(f)));
+    let queue = Mutex::new(batches(&small, &file_size).into_iter().enumerate());
+    let results = Mutex::new((all, None::<Interrupt>));
+    // A worker that fails sets this so the others stop taking batches.
+    let failed = AtomicBool::new(false);
+    let workers = cfg.workers.max(1);
+    std::thread::scope(|s| {
+        for worker in 0..workers {
+            let (queue, results, failed) = (&queue, &results, &failed);
+            s.spawn(move || {
+                loop {
+                    if failed.load(Ordering::Relaxed) || cancel.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let next = queue.lock().ok().and_then(|mut q| q.next());
+                    let Some((n, (batch, bytes))) = next else {
+                        return;
+                    };
+                    let r = scan_batch(cfg, batch, bytes, worker, n, cancel);
+                    let Ok(mut guard) = results.lock() else {
+                        return;
+                    };
+                    match r {
+                        Ok(out) => {
+                            guard.0.results.extend(out.results);
+                            progress(guard.0.results.len());
+                        }
+                        Err(i) => {
+                            failed.store(true, Ordering::Relaxed);
+                            if guard.1.is_none() {
+                                guard.1 = Some(i);
+                            }
+                            return;
+                        }
+                    }
+                }
+            });
         }
-        let timeout = batch_timeout(cfg.timeout, bytes);
-        let out = process::run(EngineId::Clamav, &cfg.clamscan, &args, timeout, cancel)?;
-        all.results.extend(parse(batch, &out)?.results);
+    });
+    let (all, err) = results
+        .into_inner()
+        .map_err(|_| SystemError::new(SystemErrorCode::Internal, "clamav worker panicked"))?;
+    if let Some(i) = err {
+        return Err(i);
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Interrupt::Cancelled);
     }
     Ok(all)
+}
+
+/// One clamscan run over `batch`, logged with its size and duration.
+fn scan_batch(
+    cfg: &ClamavConfig,
+    batch: &[PathBuf],
+    bytes: u64,
+    worker: usize,
+    n: usize,
+    cancel: &AtomicBool,
+) -> Result<EngineOutput, Interrupt> {
+    let mut args = base_args(cfg);
+    args.extend(batch.iter().map(|f| OsString::from(arg_path(f))));
+    let timeout = batch_timeout(cfg.timeout, bytes);
+    let started = std::time::Instant::now();
+    let r = process::run(EngineId::Clamav, &cfg.clamscan, &args, timeout, cancel)
+        .and_then(|out| parse(batch, &out).map_err(Interrupt::from));
+    crate::obs::event(
+        "clamav_batch",
+        serde_json::json!({
+            "batch": n,
+            "worker": worker,
+            "files": batch.len(),
+            "bytes": bytes,
+            "durationMs": started.elapsed().as_millis() as u64,
+            "ok": r.is_ok(),
+            "gaps": r.as_ref().map_or(0, |o| o.results.values().filter(|x| matches!(x, FileOutcome::Gap { .. })).count()),
+        }),
+    );
+    r
 }
 
 /// What the `daily` database says about itself (its 512-byte CVD header).
@@ -686,7 +762,7 @@ mod tests {
     #[test]
     fn missing_database_folder_stops_before_running() {
         let cfg = ClamavConfig::new(p(r"C:\nope\clamscan.exe"), p(r"C:\nope\db"));
-        let r = scan(&cfg, &[p(r"C:\t\a")], &AtomicBool::new(false));
+        let r = scan(&cfg, &[p(r"C:\t\a")], &AtomicBool::new(false), &|_| {});
         assert!(
             matches!(r, Err(Interrupt::Failed(e)) if e.code == SystemErrorCode::ClamavDatabaseInvalid)
         );

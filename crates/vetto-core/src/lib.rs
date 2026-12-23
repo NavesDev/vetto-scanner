@@ -6,6 +6,7 @@ pub mod engines;
 pub mod error;
 pub mod inventory;
 pub mod locations;
+pub mod obs;
 pub mod platform;
 pub mod report;
 pub mod scan;

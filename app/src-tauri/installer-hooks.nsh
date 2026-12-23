@@ -8,6 +8,7 @@
   ${AndIf} $UpdateMode <> 1
     RmDir /r "$LOCALAPPDATA\${PRODUCTNAME}\reports"
     RmDir /r "$LOCALAPPDATA\${PRODUCTNAME}\cache"
+    RmDir /r "$LOCALAPPDATA\${PRODUCTNAME}\logs"
     RmDir /r "$LOCALAPPDATA\${PRODUCTNAME}\clamav\db"
     Delete "$LOCALAPPDATA\${PRODUCTNAME}\clamav\freshclam.conf"
     RmDir "$LOCALAPPDATA\${PRODUCTNAME}\clamav"

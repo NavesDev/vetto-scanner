@@ -131,11 +131,16 @@ fn args(file: &Path) -> Vec<OsString> {
     ]
 }
 
-/// Scans each file (absolute path) on its own.
+/// A file that takes longer than this is named in the scan log.
+const SLOW: Duration = Duration::from_secs(5);
+
+/// Scans each file (absolute path) on its own. `progress` gets the number of
+/// files done after each one.
 pub fn scan(
     cfg: &DefenderConfig,
     files: &[PathBuf],
     cancel: &AtomicBool,
+    progress: &(dyn Fn(usize) + Sync),
 ) -> Result<EngineOutput, Interrupt> {
     if !cfg.mpcmdrun.is_file() {
         return Err(err(
@@ -154,15 +159,32 @@ pub fn scan(
             )
             .into());
         }
+        let bytes = std::fs::metadata(f).map_or(0, |m| m.len());
+        let started = std::time::Instant::now();
         let run = process::run(
             EngineId::Defender,
             &cfg.mpcmdrun,
             &args(f),
-            file_timeout(cfg.timeout, std::fs::metadata(f).map_or(0, |m| m.len())),
+            file_timeout(cfg.timeout, bytes),
             cancel,
-        )?;
+        )
+        .map_err(|i| match i {
+            Interrupt::Failed(e) => Interrupt::Failed(e.with_path(f.to_string_lossy())),
+            other => other,
+        })?;
+        if started.elapsed() >= SLOW {
+            crate::obs::event(
+                "defender_slow_file",
+                serde_json::json!({
+                    "path": f.to_string_lossy(),
+                    "bytes": bytes,
+                    "durationMs": started.elapsed().as_millis() as u64,
+                }),
+            );
+        }
         let outcome = parse(&run).map_err(|e| e.with_path(f.to_string_lossy()))?;
         out.results.insert(f.clone(), outcome);
+        progress(out.results.len());
     }
     Ok(out)
 }
@@ -334,7 +356,12 @@ Resources               : 1 total\n\
             mpcmdrun: PathBuf::from(r"C:\nope\MpCmdRun.exe"),
             timeout: Duration::from_secs(1),
         };
-        let r = scan(&cfg, &[PathBuf::from(r"C:\t\a")], &AtomicBool::new(false));
+        let r = scan(
+            &cfg,
+            &[PathBuf::from(r"C:\t\a")],
+            &AtomicBool::new(false),
+            &|_| {},
+        );
         assert!(
             matches!(r, Err(Interrupt::Failed(e)) if e.code == SystemErrorCode::DefenderUnavailable)
         );

@@ -50,6 +50,11 @@ pub fn reports() -> PathBuf {
     env_path("VETTO_REPORTS_DIR", || app_data().join("reports"))
 }
 
+/// Scan logs (one per scan, the newest 50 kept).
+pub fn logs() -> PathBuf {
+    env_path("VETTO_LOGS_DIR", || app_data().join("logs"))
+}
+
 pub fn vt_cache() -> PathBuf {
     env_path("VETTO_CACHE_DIR", || app_data().join("cache")).join("vt")
 }

@@ -15,7 +15,7 @@ use vetto_core::error::{Interrupt, SystemError};
 use vetto_core::locations;
 use vetto_core::platform::credentials;
 use vetto_core::report::{Mode, ScanReport};
-use vetto_core::scan::{self, Services, Stage};
+use vetto_core::scan::{self, Performance, Services, Stage};
 use vetto_core::setup::{self, EnginesStatus};
 use vetto_core::store;
 
@@ -61,6 +61,7 @@ async fn scan(
     paths: Vec<String>,
     mode: String,
     offline: bool,
+    performance: Performance,
 ) -> Result<ScanResult, String> {
     let mode = match mode.as_str() {
         "auto" => None,
@@ -86,7 +87,7 @@ async fn scan(
             setup::vt_key().map_err(|e| msg(&e))?.map(|(k, _)| k)
         };
         let client = key.map(setup::vt_client);
-        let cfg = setup::scan_config(mode, offline);
+        let cfg = setup::scan_config(mode, offline, performance);
         let progress = |s: Stage| {
             // A UI that cannot receive progress still gets the final report.
             let _ = app.emit("scan-progress", s);

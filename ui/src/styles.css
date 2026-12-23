@@ -78,6 +78,7 @@ h3{font-size:16px;margin:0 0 10px;font-weight:600}
 .prog i{display:block;height:100%;width:35%;background:var(--blue);border-radius:99px;animation:slide 1.4s ease-in-out infinite}
 @keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
 @media (prefers-reduced-motion:reduce){.prog i{animation:none;width:100%;opacity:.5}}
+.prog i.known{animation:none;transition:width .4s ease}
 .kv{display:grid;grid-template-columns:140px minmax(0,1fr);gap:8px 16px;font-size:14px;margin:0}.kv dt{color:var(--mut)}.kv dd{margin:0;overflow-wrap:anywhere}
 .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-top:16px}
 .icon-btn{width:44px;height:44px;border-radius:50%;display:grid;place-items:center}

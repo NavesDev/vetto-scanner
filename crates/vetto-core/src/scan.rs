@@ -13,7 +13,7 @@ use crate::clock::{Clock, rfc3339};
 use crate::engines::clamav::{self, ClamavConfig};
 use crate::engines::defender::{self, DefenderConfig};
 use crate::engines::virustotal::client::VtApi;
-use crate::engines::virustotal::{self, Lookup, VtRun};
+use crate::engines::virustotal::{self, Lookup};
 use crate::engines::{EngineOutput, FileOutcome};
 use crate::error::{EngineId, Interrupt, SystemError, SystemErrorCode};
 use crate::inventory::{self, InventoryConfig, UniqueFile};
@@ -42,7 +42,47 @@ pub struct ScanConfig {
     pub vt_unused: VtUnused,
     /// 24-hour VirusTotal cache folder; `None` disables it.
     pub vt_cache: Option<PathBuf>,
+    pub performance: Performance,
+    /// Folder for the scan log (`<timestamp>-<id>.log`); `None` writes none.
+    pub log_dir: Option<PathBuf>,
 }
+
+/// How much of the computer a scan may use. More ClamAV processes finish big
+/// folders sooner but take more CPU and about 1 GB of RAM each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Performance {
+    /// One ClamAV process, engines one after the other: the old pace.
+    Light,
+    /// Up to 3 ClamAV processes (a quarter of the threads), Defender alongside.
+    #[default]
+    Balanced,
+    /// Up to 6 ClamAV processes (half the threads), Defender alongside.
+    Fast,
+}
+
+impl Performance {
+    /// ClamAV processes for a machine with `threads` logical processors.
+    pub fn clamav_workers(self, threads: usize) -> usize {
+        match self {
+            Self::Light => 1,
+            Self::Balanced => (threads / 4).clamp(1, 3),
+            Self::Fast => (threads / 2).clamp(1, 6),
+        }
+    }
+
+    /// Whether Defender runs at the same time as ClamAV.
+    pub fn parallel_engines(self) -> bool {
+        self != Self::Light
+    }
+}
+
+fn threads() -> usize {
+    std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+}
+
+/// How many log files are kept (newest first).
+const KEEP_LOGS: usize = 50;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(
@@ -60,6 +100,12 @@ pub enum Stage {
     },
     Defender {
         files: usize,
+    },
+    /// Files an engine has finished, out of `total`.
+    Progress {
+        engine: EngineId,
+        done: usize,
+        total: usize,
     },
     VirusTotal {
         hashes: usize,
@@ -108,6 +154,7 @@ fn engine(status: EngineStatus) -> EngineReport {
         status,
         version: None,
         database_date: None,
+        duration_ms: None,
     }
 }
 
@@ -188,15 +235,62 @@ pub fn run(
                 lookups: 0,
                 quota: None,
                 attempts: Vec::new(),
+                duration_ms: None,
             },
         },
         summary: Summary::default(),
         findings: Vec::new(),
         gaps: Vec::new(),
     };
+    let log_problem = cfg.log_dir.as_ref().and_then(|dir| {
+        let mut problems = crate::obs::prune(dir, KEEP_LOGS.saturating_sub(1));
+        let stamp: String = parts
+            .started_at
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
+        if let Err(e) = crate::obs::start(&dir.join(format!("{stamp}-{}.log", parts.id))) {
+            problems.push(format!("cannot write the scan log: {e}"));
+        }
+        (!problems.is_empty()).then(|| problems.join("; "))
+    });
+    if let Some(p) = &log_problem {
+        (svc.progress)(Stage::Warning { message: p.clone() });
+    }
+    crate::obs::event(
+        "scan_start",
+        serde_json::json!({
+            "id": parts.id,
+            "vetto": env!("CARGO_PKG_VERSION"),
+            "mode": mode,
+            "inputs": parts.input,
+            "performance": cfg.performance,
+            "threads": threads(),
+            "clamavWorkers": cfg.performance.clamav_workers(threads()),
+            "virustotal": svc.virustotal.is_some(),
+        }),
+    );
+    let clock = std::time::Instant::now();
     let outcome = scan_into(inputs, cfg, svc, stop, mode, &mut parts);
     parts.finished_at = rfc3339(svc.clock.unix_now());
-    ScanReport::build(parts, outcome)
+    let report = ScanReport::build(parts, outcome);
+    crate::obs::event(
+        "scan_end",
+        serde_json::json!({
+            "status": report.status,
+            "verdict": report.verdict,
+            "durationMs": clock.elapsed().as_millis() as u64,
+            "files": report.summary.files,
+            "notScanned": report.summary.not_scanned,
+            "error": report.error,
+        }),
+    );
+    if let Some(e) = crate::obs::finish() {
+        (svc.progress)(Stage::Warning {
+            message: format!("the scan log stopped early: {e}"),
+        });
+    }
+    report
 }
 
 fn scan_into(
@@ -208,7 +302,19 @@ fn scan_into(
     parts: &mut ReportParts,
 ) -> Outcome {
     (svc.progress)(Stage::Inventory);
-    let inv = match inventory::build(inputs, &cfg.inventory, stop) {
+    let t = std::time::Instant::now();
+    let inv = inventory::build(inputs, &cfg.inventory, stop);
+    crate::obs::event(
+        "inventory",
+        serde_json::json!({
+            "durationMs": t.elapsed().as_millis() as u64,
+            "files": inv.as_ref().map_or(0, |i| i.total_files),
+            "unique": inv.as_ref().map_or(0, |i| i.files.len()),
+            "bytes": inv.as_ref().map_or(0, |i| i.files.iter().map(|f| f.size).sum::<u64>()),
+            "gaps": inv.as_ref().map_or(0, |i| i.gaps.len()),
+        }),
+    );
+    let inv = match inv {
         Ok(inv) => inv,
         Err(Interrupt::Cancelled) => return Outcome::Cancelled,
         Err(Interrupt::Failed(e)) => return Outcome::Error(e),
@@ -226,7 +332,13 @@ fn scan_into(
     (svc.progress)(Stage::Signatures {
         files: sig_paths.len(),
     });
-    let sigs = match signature::check(&cfg.signature, &sig_paths, stop) {
+    let t = std::time::Instant::now();
+    let sigs = signature::check(&cfg.signature, &sig_paths, stop);
+    crate::obs::event(
+        "signatures",
+        serde_json::json!({ "durationMs": t.elapsed().as_millis() as u64, "files": sig_paths.len() }),
+    );
+    let sigs = match sigs {
         Ok(s) => s,
         Err(Interrupt::Cancelled) => return Outcome::Cancelled,
         Err(Interrupt::Failed(e)) => return Outcome::Error(e),
@@ -241,6 +353,42 @@ fn scan_into(
         .collect();
     let failure = Failure(Mutex::new(None));
 
+    let mut clam_cfg = cfg.clamav.clone();
+    clam_cfg.workers = cfg.performance.clamav_workers(threads());
+    let total = main_paths.len();
+    let clam_progress = |done: usize| {
+        (svc.progress)(Stage::Progress {
+            engine: EngineId::Clamav,
+            done,
+            total,
+        });
+    };
+    let def_progress = |done: usize| {
+        (svc.progress)(Stage::Progress {
+            engine: EngineId::Defender,
+            done,
+            total,
+        });
+    };
+    let timed = |engine: EngineId, f: &dyn Fn() -> Option<EngineOutput>| {
+        let t = std::time::Instant::now();
+        let r = f();
+        let ms = t.elapsed().as_millis() as u64;
+        crate::obs::event(
+            "engine_done",
+            serde_json::json!({ "engine": engine, "durationMs": ms, "ok": r.is_some() }),
+        );
+        (r, ms)
+    };
+    let run_defender = || {
+        (svc.progress)(Stage::Defender { files: total });
+        timed(EngineId::Defender, &|| {
+            defender::scan(&cfg.defender, &main_paths, stop, &def_progress)
+                .map_err(|i| failure.record(i, stop))
+                .ok()
+        })
+    };
+    let mut durations = [0u64; 3];
     let (clam, def, vt) = std::thread::scope(|s| {
         let vt_thread = svc.virustotal.map(|api| {
             let failure = &failure;
@@ -249,6 +397,7 @@ fn scan_into(
                 (svc.progress)(Stage::VirusTotal {
                     hashes: hashes.len(),
                 });
+                let t = std::time::Instant::now();
                 let cache = cfg.vt_cache.as_ref().map(virustotal::cache::VtCache::new);
                 let (run, r) = virustotal::lookup_all(api, svc.clock, cache.as_ref(), hashes, stop);
                 for w in &run.warnings {
@@ -258,28 +407,56 @@ fn scan_into(
                 if let Err(i) = r {
                     failure.record(i, stop);
                 }
-                (run, ok)
+                let ms = t.elapsed().as_millis() as u64;
+                crate::obs::event(
+                    "engine_done",
+                    serde_json::json!({
+                        "engine": EngineId::Virustotal,
+                        "durationMs": ms,
+                        "ok": ok,
+                        "lookups": run.lookups,
+                        "cached": run.cached,
+                        "warnings": run.warnings,
+                    }),
+                );
+                (run, ok, ms)
             })
         });
 
-        (svc.progress)(Stage::Clamav {
-            files: main_paths.len(),
-        });
-        let clam = clamav::version(&cfg.clamav, stop)
-            .and_then(|v| clamav::scan(&cfg.clamav, &main_paths, stop).map(|o| (o, v)))
+        // Balanced and Fast run Defender next to ClamAV; Light one after the other.
+        let def_thread = cfg
+            .performance
+            .parallel_engines()
+            .then(|| s.spawn(run_defender));
+
+        (svc.progress)(Stage::Clamav { files: total });
+        let version = clamav::version(&clam_cfg, stop)
             .map_err(|i| failure.record(i, stop))
             .ok();
-        let def = if clam.is_some() {
-            (svc.progress)(Stage::Defender {
-                files: main_paths.len(),
-            });
-            defender::scan(&cfg.defender, &main_paths, stop)
+        let (clam_out, clam_ms) = timed(EngineId::Clamav, &|| {
+            version.as_ref()?;
+            clamav::scan(&clam_cfg, &main_paths, stop, &clam_progress)
                 .map_err(|i| failure.record(i, stop))
                 .ok()
-        } else {
-            None
+        });
+        let clam = clam_out.zip(version);
+        let (def, def_ms) = match def_thread {
+            Some(t) => t.join().unwrap_or_else(|_| {
+                failure.record(
+                    SystemError::new(SystemErrorCode::Internal, "defender thread panicked").into(),
+                    stop,
+                );
+                (None, 0)
+            }),
+            None if clam.is_some() => run_defender(),
+            None => (None, 0),
         };
-        let vt: Option<(VtRun, bool)> = vt_thread.and_then(|t| t.join().ok());
+        let vt = vt_thread.and_then(|t| t.join().ok()).map(|(run, ok, ms)| {
+            durations[2] = ms;
+            (run, ok)
+        });
+        durations[0] = clam_ms;
+        durations[1] = def_ms;
         (clam, def, vt)
     });
 
@@ -301,6 +478,7 @@ fn scan_into(
             status: status_of(out),
             version: Some(version.clone()),
             database_date: clamav::database_info(&cfg.clamav.database).map(|d| d.built_at),
+            duration_ms: Some(durations[0]),
         },
         None => engine(failed_or_cancelled(EngineId::Clamav)),
     };
@@ -309,11 +487,15 @@ fn scan_into(
         def.as_ref()
             .map_or_else(|| failed_or_cancelled(EngineId::Defender), status_of),
     );
+    if def.is_some() {
+        parts.engines.defender.duration_ms = Some(durations[1]);
+    }
     let vt_results = vt.map(|(run, ok)| {
         let r = &mut parts.engines.virustotal;
         r.lookups = run.lookups;
         r.quota = run.quota;
         r.attempts.clone_from(&run.attempts);
+        r.duration_ms = Some(durations[2]);
         r.status = match (ok, run.quota_exhausted) {
             (true, true) => EngineStatus::QuotaExhausted,
             (true, false) => EngineStatus::Completed,
@@ -480,6 +662,8 @@ mod tests {
             mode: None,
             vt_unused: VtUnused::Offline,
             vt_cache: None,
+            performance: Performance::Light,
+            log_dir: None,
         }
     }
 
@@ -489,6 +673,22 @@ mod tests {
             clock: &SystemClock,
             progress: &|_| {},
         }
+    }
+
+    #[test]
+    fn performance_presets_scale_with_the_machine() {
+        assert_eq!(Performance::Light.clamav_workers(12), 1);
+        assert_eq!(Performance::Balanced.clamav_workers(12), 3);
+        assert_eq!(Performance::Fast.clamav_workers(12), 6);
+        assert_eq!(Performance::Balanced.clamav_workers(2), 1);
+        assert_eq!(Performance::Fast.clamav_workers(64), 6);
+        assert!(!Performance::Light.parallel_engines());
+        assert!(Performance::Balanced.parallel_engines());
+        assert_eq!(Performance::default(), Performance::Balanced);
+        assert_eq!(
+            serde_json::to_string(&Performance::Fast).unwrap(),
+            "\"fast\""
+        );
     }
 
     #[test]

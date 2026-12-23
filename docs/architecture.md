@@ -81,7 +81,17 @@ Static analysis (file type by content, PE parsing with `goblin`, Authenticode vi
 
 ### D7. Concurrency and cancellation
 
-**Now:** `scan::run` uses OS threads: VirusTotal lookups on one thread while ClamAV and then Defender run on the caller's; one stop flag carries both Ctrl+C and the first system error. Before the engines, `platform::signature` checks Authenticode for executables and scripts in batches of 500 through `Get-AuthenticodeSignature` (paths as JSON on stdin, ~0.7 s per batch, catalog-signed Windows files count as valid; `UnknownError` is `unknown`, never "broken"). Protectors are found by PE section names (`.vmp0`, `.themida`, `.winlice`, `.enigma1`) in the first 4 KiB. **Target:** **Decision:** `tokio` runtime. The pipeline is a set of stages connected by bounded channels; ClamAV and Defender run in parallel on local files while the VirusTotal queue drains. A single `CancellationToken` reaches every stage; the first `SystemError` cancels it. Progress events (`ScanEvent`) go to the UI as Tauri events and to stderr in the CLI.
+**Now:** `scan::run` uses OS threads: VirusTotal lookups on one thread, ClamAV on the caller's with Defender on its own thread next to it; one stop flag carries both Ctrl+C and the first system error. A **performance preset** (`scan::Performance`, chosen in Settings or with `vetto scan --performance`) decides how much of the computer a scan uses:
+
+| Preset | ClamAV processes | Defender |
+|---|---|---|
+| Light | 1 | after ClamAV |
+| Balanced (default) | a quarter of the logical processors, 1–3 | alongside ClamAV |
+| Fast | half of the logical processors, 1–6 | alongside ClamAV |
+
+Each clamscan process loads the database (~20 s, ~1 GB of RAM). ClamAV files are sorted largest first and cut into batches of at most 4 GiB that the processes take from one queue; each batch's time limit is 10 min plus 1 s per 4 MiB, and Defender's per-file limit grows the same way. Measured on a hard disk with a 114 GB game: ClamAV reads ~8 MB/s per process and gives up on each file after 120 s (`MaxScanTime`), so it was the bottleneck, not the disk (hashing ~75 MB/s) or Defender (~0.3 s per file). The whole folder took 2 h 36 min with one process and 73 min with Balanced (3 processes): hashing 15 min, ClamAV 58 min, Defender and VirusTotal running alongside.
+
+**Scan log (observability):** every scan writes `logs\<timestamp>-<id>.log` next to the reports (`VETTO_LOGS_DIR`, newest 50 kept), one JSON object per line with `ms` since the start: `scan_start` (preset, threads, workers), `inventory` and `signatures` (duration, files, bytes), one `process` per engine or tool run (program, duration, time limit, exit code, the start of stderr, or how it failed), `clamav_batch` (files, bytes, duration, gaps), `defender_slow_file` (over 5 s), `engine_done` per engine and `scan_end` (status, verdict, error). It never holds the VirusTotal key or any URL. A log that cannot be written is a warning, never a reason to stop the scan. The report also carries each engine's `durationMs`. Before the engines, `platform::signature` checks Authenticode for executables and scripts in batches of 500 through `Get-AuthenticodeSignature` (paths as JSON on stdin, ~0.7 s per batch, catalog-signed Windows files count as valid; `UnknownError` is `unknown`, never "broken"). Protectors are found by PE section names (`.vmp0`, `.themida`, `.winlice`, `.enigma1`) in the first 4 KiB. **Target:** **Decision:** `tokio` runtime. The pipeline is a set of stages connected by bounded channels; ClamAV and Defender run in parallel on local files while the VirusTotal queue drains. A single `CancellationToken` reaches every stage; the first `SystemError` cancels it. Progress events (`ScanEvent`) go to the UI as Tauri events and to stderr in the CLI.
 
 ### D8. Inventory, dedup and priority
 
@@ -220,7 +230,7 @@ certs\  COPYING\  COPYING.txt
 
 ### Still to run
 
-1. `clamscan` batches vs `clamd` on a large folder.
+1. Parallel `clamscan` batches vs `clamd` on a large folder (the presets above are the first step; `clamd` would load the database once).
 2. VirusTotal against the real API with a key: 67 hashes at 4/min, `overall_quotas` field names, a real persistent `429` (queue and retries are tested against a fake API and a mock HTTP server).
 3. Tauri NSIS `currentUser` + signed updater + two channels side by side.
 4. Paths longer than 260 characters through every engine.

@@ -84,7 +84,8 @@
       "properties": {
         "status": { "$ref": "#/$defs/engineStatus" },
         "version": { "type": ["string", "null"] },
-        "databaseDate": { "type": ["string", "null"], "format": "date-time" }
+        "databaseDate": { "type": ["string", "null"], "format": "date-time" },
+        "durationMs": { "type": "integer", "minimum": 0, "description": "how long the engine ran" }
       }
     },
     "virustotal": {
@@ -94,6 +95,7 @@
       "properties": {
         "status": { "$ref": "#/$defs/engineStatus" },
         "lookups": { "type": "integer", "minimum": 0 },
+        "durationMs": { "type": "integer", "minimum": 0, "description": "how long the lookups ran, cache included" },
         "quota": {
           "type": ["object", "null"],
           "properties": {

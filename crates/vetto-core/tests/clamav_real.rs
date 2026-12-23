@@ -101,7 +101,9 @@ fn lab(exe: PathBuf) -> Lab {
         format!("{}:{}:Vetto.Test.Sample\n", md5_hex(SAMPLE), SAMPLE.len()),
     )
     .unwrap();
-    let cfg = ClamavConfig::new(exe, db);
+    let mut cfg = ClamavConfig::new(exe, db);
+    // Several workers, as the Balanced preset uses.
+    cfg.workers = 3;
     Lab {
         _dir: dir,
         root,
@@ -142,6 +144,7 @@ fn detects_clean_and_sample_with_hard_names() {
         &l.cfg,
         &[sample.clone(), clean.clone(), hostile.clone(), long.clone()],
         &AtomicBool::new(false),
+        &|_| {},
     )
     .unwrap();
     assert_eq!(
@@ -166,7 +169,13 @@ fn over_the_limit_is_a_gap() {
     let mut l = lab(exe);
     l.cfg.max_size_mib = 1;
     let big = file(&l.root, "big.bin", &vec![0x5a; 3 << 20]);
-    let r = scan(&l.cfg, std::slice::from_ref(&big), &AtomicBool::new(false)).unwrap();
+    let r = scan(
+        &l.cfg,
+        std::slice::from_ref(&big),
+        &AtomicBool::new(false),
+        &|_| {},
+    )
+    .unwrap();
     assert!(matches!(
         &r.results[&big],
         FileOutcome::Gap {
@@ -192,6 +201,7 @@ fn unreadable_file_is_a_gap() {
         &l.cfg,
         std::slice::from_ref(&locked),
         &AtomicBool::new(false),
+        &|_| {},
     );
     let undo = std::process::Command::new("icacls")
         .arg(&locked)
@@ -213,7 +223,13 @@ fn vanished_file_is_a_gap() {
     let exe = need_clamav!();
     let l = lab(exe);
     let gone = l.root.join("gone.bin");
-    let r = scan(&l.cfg, std::slice::from_ref(&gone), &AtomicBool::new(false)).unwrap();
+    let r = scan(
+        &l.cfg,
+        std::slice::from_ref(&gone),
+        &AtomicBool::new(false),
+        &|_| {},
+    )
+    .unwrap();
     assert!(matches!(
         &r.results[&gone],
         FileOutcome::Gap {
@@ -229,7 +245,7 @@ fn corrupt_database_stops_the_scan() {
     let l = lab(exe);
     fs::write(l.cfg.database.join("broken.cvd"), b"not a database").unwrap();
     let f = file(&l.root, "a.txt", b"a");
-    match scan(&l.cfg, &[f], &AtomicBool::new(false)) {
+    match scan(&l.cfg, &[f], &AtomicBool::new(false), &|_| {}) {
         Err(Interrupt::Failed(e)) => assert!(
             matches!(
                 e.code,

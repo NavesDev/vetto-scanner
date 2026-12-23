@@ -43,6 +43,9 @@ pub struct EngineReport {
     pub version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub database_date: Option<String>,
+    /// How long the engine ran, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +84,9 @@ pub struct VirusTotalReport {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub quota: Option<VtQuota>,
     pub attempts: Vec<VtAttempt>,
+    /// How long the engine ran, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -328,6 +334,7 @@ mod tests {
             status,
             version: None,
             database_date: None,
+            duration_ms: None,
         }
     }
 
@@ -357,6 +364,7 @@ mod tests {
                         error_code: None,
                         outcome: AttemptOutcome::Ok,
                     }],
+                    duration_ms: Some(61_000),
                 },
             },
             summary: Summary {
