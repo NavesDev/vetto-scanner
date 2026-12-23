@@ -134,7 +134,17 @@ fn run_process(
     timeout: Duration,
     cancel: &AtomicBool,
 ) -> Result<ProcessOutput, Interrupt> {
-    let mut child = Command::new(program)
+    let mut cmd = Command::new(program);
+    // No console window per engine run: from the app (which has no console)
+    // each run would flash one, and closing it kills the engine with
+    // STATUS_CONTROL_C_EXIT. Output still comes through the pipes.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd
         .args(args)
         .stdin(if input.is_some() {
             Stdio::piped()

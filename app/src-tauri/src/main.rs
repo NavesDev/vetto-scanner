@@ -151,6 +151,17 @@ async fn list_reports() -> Result<History, String> {
     .map_err(|e| format!("the task failed: {e}"))?
 }
 
+/// A report file the user picked (from any folder, another computer's too).
+#[tauri::command]
+async fn open_report(path: String) -> Result<SavedReport, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let report = store::open(&PathBuf::from(&path)).map_err(|e| msg(&e))?;
+        Ok(SavedReport { path, report })
+    })
+    .await
+    .map_err(|e| format!("the task failed: {e}"))?
+}
+
 #[tauri::command]
 async fn engines_status() -> Result<EnginesStatus, String> {
     tauri::async_runtime::spawn_blocking(|| {
@@ -200,6 +211,7 @@ fn main() {
             scan,
             cancel_scan,
             list_reports,
+            open_report,
             engines_status,
             update_engines,
             set_key,

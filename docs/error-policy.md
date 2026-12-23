@@ -32,7 +32,7 @@ Severity is informative; it never changes the verdict precedence.
 | Code (`error.code`) | When |
 |---|---|
 | `engine_missing` | `clamscan.exe`, the ClamAV database or `MpCmdRun.exe` is not where it should be |
-| `engine_crashed` | An engine process exited abnormally or was killed |
+| `engine_crashed` | An engine process exited abnormally or was killed. One exception: `MpCmdRun` ending with `0xC000013A` (stopped from outside, for example its console closed or a Defender update) is tried once more for that file, logged as `defender_retry`; a second time is this error |
 | `engine_timeout` | An engine did not answer within its time limit |
 | `engine_unexpected_output` | Exit code or output that the adapter does not recognise |
 | `clamav_database_invalid` | ClamAV database missing or corrupt |

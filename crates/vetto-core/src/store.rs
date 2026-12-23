@@ -81,6 +81,24 @@ pub fn find(dir: &Path, id: &str) -> Result<Option<Saved>, SystemError> {
     Ok(list(dir)?.reports.into_iter().find(|s| s.report.id == id))
 }
 
+/// Largest report file [`open`] reads (a report of a huge folder is a few MB).
+const MAX_REPORT_BYTES: u64 = 256 * 1024 * 1024;
+
+/// A report file chosen by the user, from any folder (another computer's
+/// report, for example). The content is untrusted: it is only parsed.
+pub fn open(path: &Path) -> Result<ScanReport, SystemError> {
+    let fail = |m: String| {
+        SystemError::new(SystemErrorCode::IoFailure, m).with_path(path.to_string_lossy())
+    };
+    let size = std::fs::metadata(path)
+        .map_err(|e| fail(format!("cannot read the report: {}", e.kind())))?
+        .len();
+    if size > MAX_REPORT_BYTES {
+        return Err(fail("the file is too large to be a Vetto report".into()));
+    }
+    read(path).map_err(fail)
+}
+
 pub fn latest(dir: &Path) -> Result<Option<Saved>, SystemError> {
     Ok(list(dir)?.reports.into_iter().next())
 }
@@ -126,6 +144,23 @@ mod tests {
         assert_eq!(find(dir.path(), "AAAAAAAA").unwrap().unwrap().report, old);
         assert!(find(dir.path(), "cccccccc").unwrap().is_none());
         assert!(find(dir.path(), "..\\x").unwrap().is_none());
+    }
+
+    #[test]
+    fn open_reads_a_report_from_anywhere_and_refuses_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = ScanReport::build(
+            parts("dddddddd", "2026-12-21T10:00:00Z"),
+            Outcome::Completed(Verdict::Suspicious),
+        );
+        let p = write_report(&r, dir.path()).unwrap();
+        assert_eq!(open(&p).unwrap(), r);
+        let bad = dir.path().join("other.json");
+        std::fs::write(&bad, b"{\"hello\": 1}").unwrap();
+        let e = open(&bad).unwrap_err();
+        assert_eq!(e.code, SystemErrorCode::IoFailure);
+        assert!(e.message.contains("not a Vetto report"));
+        assert!(open(&dir.path().join("missing.json")).is_err());
     }
 
     #[test]

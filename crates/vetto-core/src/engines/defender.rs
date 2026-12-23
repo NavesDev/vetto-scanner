@@ -131,6 +131,15 @@ fn args(file: &Path) -> Vec<OsString> {
     ]
 }
 
+/// `0xC000013A` STATUS_CONTROL_C_EXIT: MpCmdRun was stopped from outside (its
+/// console closed, a Defender update restarting the service), not by the file.
+const INTERRUPTED: i32 = 0xC000_013A_u32 as i32;
+
+/// Whether a run should be tried once more: only an interruption from outside.
+fn interrupted(run: &ProcessOutput) -> bool {
+    run.code == Some(INTERRUPTED)
+}
+
 /// A file that takes longer than this is named in the scan log.
 const SLOW: Duration = Duration::from_secs(5);
 
@@ -161,17 +170,30 @@ pub fn scan(
         }
         let bytes = std::fs::metadata(f).map_or(0, |m| m.len());
         let started = std::time::Instant::now();
-        let run = process::run(
-            EngineId::Defender,
-            &cfg.mpcmdrun,
-            &args(f),
-            file_timeout(cfg.timeout, bytes),
-            cancel,
-        )
-        .map_err(|i| match i {
-            Interrupt::Failed(e) => Interrupt::Failed(e.with_path(f.to_string_lossy())),
-            other => other,
-        })?;
+        let once = || {
+            process::run(
+                EngineId::Defender,
+                &cfg.mpcmdrun,
+                &args(f),
+                file_timeout(cfg.timeout, bytes),
+                cancel,
+            )
+            .map_err(|i| match i {
+                Interrupt::Failed(e) => Interrupt::Failed(e.with_path(f.to_string_lossy())),
+                other => other,
+            })
+        };
+        let mut run = once()?;
+        // Interrupted from outside: one more try, recorded in the scan log. A
+        // second interruption is a system error like any other crash.
+        if interrupted(&run) {
+            crate::obs::event(
+                "defender_retry",
+                serde_json::json!({ "path": f.to_string_lossy(), "exitCode": run.code }),
+            );
+            std::thread::sleep(Duration::from_secs(2));
+            run = once()?;
+        }
         if started.elapsed() >= SLOW {
             crate::obs::event(
                 "defender_slow_file",
@@ -323,6 +345,19 @@ Resources               : 1 total\n\
         assert_eq!(
             parse(&out(0, EICAR)).unwrap_err().code,
             SystemErrorCode::EngineUnexpectedOutput
+        );
+    }
+
+    #[test]
+    fn only_an_outside_interruption_is_retried() {
+        assert_eq!(INTERRUPTED, -1_073_741_510);
+        assert!(interrupted(&out(-1_073_741_510, "")));
+        assert!(!interrupted(&out(-1_073_741_819, "")));
+        assert!(!interrupted(&out(2, CLEAN)));
+        // Interrupted twice: still a crash, never clean.
+        assert_eq!(
+            parse(&out(INTERRUPTED, "")).unwrap_err().code,
+            SystemErrorCode::EngineCrashed
         );
     }
 

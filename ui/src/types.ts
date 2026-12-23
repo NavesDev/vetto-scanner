@@ -40,6 +40,18 @@ export interface Finding {
   signer?: string;
   observations?: Observation[];
   reasons: Reason[];
+  /** What each engine said about this file (core: report::Checks). Absent in older reports. */
+  checks?: Checks;
+}
+
+export type Check = "clean" | "detected" | "gap" | "unknown" | "not_checked";
+
+export interface Checks {
+  clamav: Check;
+  defender: Check;
+  virustotal: Check;
+  vtDetected?: number;
+  vtTotal?: number;
 }
 
 export interface Gap {

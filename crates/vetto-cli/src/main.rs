@@ -128,6 +128,7 @@ enum ReportAction {
         #[arg(long)]
         json: bool,
     },
+    /// A saved report's id, or the path of a report file (`.json`).
     Show {
         id: String,
         #[arg(long)]
@@ -289,6 +290,18 @@ fn report_cmd(action: ReportAction) -> ExitCode {
                 println!("{}", render::list_line(&s.report));
             }
             return ExitCode::SUCCESS;
+        }
+        // A path to a report file (another computer's, say) or a saved report's id.
+        ReportAction::Show { id, json } if id.to_lowercase().ends_with(".json") => {
+            let path = PathBuf::from(&id);
+            let found = store::open(&path).map(|report| {
+                Some(store::Saved {
+                    path,
+                    report,
+                    written: None,
+                })
+            });
+            (found, json)
         }
         ReportAction::Show { id, json } => (store::find(&dir, &id), json),
         ReportAction::Latest { json } => (store::latest(&dir), json),

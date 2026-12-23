@@ -137,9 +137,23 @@
         "signature": { "enum": ["valid", "unsigned", "invalid", "altered", "unknown"] },
         "signer": { "type": ["string", "null"] },
         "observations": { "type": "array", "items": { "enum": ["probable_false_positive", "crack_behaviour", "old_analysis"] } },
-        "reasons": { "type": "array", "items": { "$ref": "#/$defs/reason" } }
+        "reasons": { "type": "array", "items": { "$ref": "#/$defs/reason" } },
+        "checks": {
+          "type": "object",
+          "description": "what each engine said about this file",
+          "additionalProperties": false,
+          "required": ["clamav", "defender", "virustotal"],
+          "properties": {
+            "clamav": { "$ref": "#/$defs/check" },
+            "defender": { "$ref": "#/$defs/check" },
+            "virustotal": { "$ref": "#/$defs/check" },
+            "vtDetected": { "type": "integer", "minimum": 0 },
+            "vtTotal": { "type": "integer", "minimum": 0 }
+          }
+        }
       }
     },
+    "check": { "enum": ["clean", "detected", "gap", "unknown", "not_checked"] },
     "reason": {
       "type": "object",
       "additionalProperties": false,

@@ -206,6 +206,37 @@ pub struct Finding {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub observations: Vec<Observation>,
     pub reasons: Vec<Reason>,
+    /// What each engine said about this file. Absent in reports made before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checks: Option<Checks>,
+}
+
+/// One engine's answer for one file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Check {
+    /// Checked, nothing reported.
+    Clean,
+    Detected,
+    /// Could not be (fully) checked: see `gaps`.
+    Gap,
+    /// VirusTotal only: the hash was never seen.
+    Unknown,
+    /// Not checked: left out by a setting, not looked up, or the scan stopped first.
+    NotChecked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Checks {
+    pub clamav: Check,
+    pub defender: Check,
+    pub virustotal: Check,
+    /// VirusTotal engines that flagged the file, out of `vtTotal`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vt_detected: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vt_total: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -411,6 +442,13 @@ mod tests {
                     detail: None,
                     analyzed_at: "2026-12-21T00:16:55Z".into(),
                 }],
+                checks: Some(Checks {
+                    clamav: Check::Clean,
+                    defender: Check::Detected,
+                    virustotal: Check::Detected,
+                    vt_detected: Some(39),
+                    vt_total: Some(66),
+                }),
             }],
             gaps: vec![Gap::new(
                 "Content\\Paks\\pakchunk0.pak",

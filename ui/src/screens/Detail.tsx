@@ -1,6 +1,6 @@
 import type { Key } from "../shared/i18n";
-import type { EngineStatus, Finding } from "../types";
-import { fileName, formatDate, formatSize } from "../format";
+import type { Check, EngineStatus, Finding } from "../types";
+import { fileName, formatDate, formatSize, vtCheckCount } from "../format";
 import { Icon } from "../icons";
 import { Pill, useT } from "../ui";
 
@@ -52,6 +52,20 @@ export function Detail(props: { finding: Finding; vtStatus: EngineStatus; onBack
           </dl>
         </div>
       </div>
+      {f.checks && (
+        <dl className="kv card glass">
+          {(["clamav", "defender", "virustotal"] as const).map((e) => {
+            const c: Check = f.checks![e];
+            const count = e === "virustotal" && (c === "clean" || c === "detected") ? vtCheckCount(f.checks!) : null;
+            return (
+              <span key={e} style={{ display: "contents" }}>
+                <dt>{t(`engine.${e}` as Key)}</dt>
+                <dd>{t(`check.${c}` as Key)}{count ? ` · ${t("detail.vtCount", { d: f.checks!.vtDetected!, t: f.checks!.vtTotal! })}` : ""}</dd>
+              </span>
+            );
+          })}
+        </dl>
+      )}
       {(f.observations ?? []).map((o) => (
         <div key={o} className={`banner ${o === "probable_false_positive" ? "v-n" : "v-a"}`}>
           <Icon.suspicious />

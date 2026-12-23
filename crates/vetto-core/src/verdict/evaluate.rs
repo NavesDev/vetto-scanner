@@ -25,7 +25,9 @@ pub enum VtEvidence<'a> {
 pub struct Evidence<'a> {
     /// `None`: ClamAV was set not to check this file (not a gap).
     pub clamav: Option<&'a FileOutcome>,
-    pub defender: &'a FileOutcome,
+    /// `None`: Defender has no answer for this file (the scan stopped on an
+    /// error first). The file is then at least inconclusive.
+    pub defender: Option<&'a FileOutcome>,
     pub virustotal: VtEvidence<'a>,
     /// From the inventory (name tricks, system DLL name, Steam DLL, protector).
     pub static_signals: &'a [ReasonCategory],
@@ -297,14 +299,24 @@ pub fn evaluate(e: &Evidence<'_>) -> FileVerdict {
         }
         None => false,
     };
-    let (v, strong_d) = local(
-        ReasonSource::Defender,
-        GapEngine::Defender,
-        e.defender,
-        e.scanned_at,
-        &mut out,
-    );
-    verdicts.push(v);
+    let strong_d = match e.defender {
+        Some(d) => {
+            let (v, strong) = local(
+                ReasonSource::Defender,
+                GapEngine::Defender,
+                d,
+                e.scanned_at,
+                &mut out,
+            );
+            verdicts.push(v);
+            strong
+        }
+        // A required engine with no answer: never "nothing found".
+        None => {
+            verdicts.push(Verdict::Inconclusive);
+            false
+        }
+    };
 
     // Static checks.
     let mut strong_static = false;
@@ -495,7 +507,7 @@ mod tests {
     ) -> FileVerdict {
         evaluate(&Evidence {
             clamav: Some(clamav),
-            defender: &FileOutcome::Clean,
+            defender: Some(&FileOutcome::Clean),
             virustotal: vt,
             static_signals: signals,
             signature: sig,
@@ -663,7 +675,7 @@ mod tests {
         let base = |defender: &FileOutcome| {
             evaluate(&Evidence {
                 clamav: None,
-                defender,
+                defender: Some(defender),
                 virustotal: VtEvidence::NotUsed,
                 static_signals: &[],
                 signature: Signature::Unknown,
@@ -681,6 +693,24 @@ mod tests {
         });
         assert_eq!(v.verdict, Verdict::Inconclusive);
         assert_eq!(v.gaps[0].engine, GapEngine::Defender);
+        // No Defender answer at all (the scan stopped): inconclusive, but a
+        // detection elsewhere still shows.
+        let none = |clamav: &FileOutcome| {
+            evaluate(&Evidence {
+                clamav: Some(clamav),
+                defender: None,
+                virustotal: VtEvidence::NotUsed,
+                static_signals: &[],
+                signature: Signature::Unknown,
+                scanned_at: AT,
+            })
+            .verdict
+        };
+        assert_eq!(none(&FileOutcome::Clean), Verdict::Inconclusive);
+        assert_eq!(
+            none(&detected("Win.Ransomware.Lockbit-1")),
+            Verdict::Dangerous
+        );
     }
 
     #[test]

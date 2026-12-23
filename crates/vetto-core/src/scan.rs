@@ -19,8 +19,8 @@ use crate::error::{EngineId, Interrupt, SystemError, SystemErrorCode};
 use crate::inventory::{self, InventoryConfig, UniqueFile};
 use crate::platform::signature::{self, SignatureConfig};
 use crate::report::{
-    ClamavScope, EngineReport, EngineStatus, Engines, Finding, Gap, Mode, Outcome, ReportParts,
-    ScanReport, Signature, Summary, VirusTotalReport,
+    Check, Checks, ClamavScope, EngineReport, EngineStatus, Engines, Finding, Gap, Mode, Outcome,
+    ReportParts, ScanReport, Signature, Summary, VirusTotalReport,
 };
 use crate::verdict::evaluate::{Evidence, VtEvidence, evaluate};
 use crate::verdict::{Verdict, combine};
@@ -544,49 +544,50 @@ fn scan_into(
         run.results
     });
 
-    if let Some(e) = failure.take() {
-        return Outcome::Error(e);
-    }
-    let (Some(clam), Some(def)) = (clam, def) else {
+    // A system error still ends the scan without a verdict (D3), but the
+    // report lists what the engines that ran had already found, file by file.
+    let error = failure.take();
+    let partial = error.is_some();
+    if !partial && (clam.is_none() || def.is_none() || stop.load(Ordering::Relaxed)) {
         return Outcome::Cancelled;
+    }
+    let no_result = |what: &str, main: &Path| {
+        Outcome::Error(
+            SystemError::new(SystemErrorCode::Internal, what).with_path(main.to_string_lossy()),
+        )
     };
-    if stop.load(Ordering::Relaxed) {
-        return Outcome::Cancelled;
-    }
 
     (svc.progress)(Stage::Verdict);
     let scanned_at = rfc3339(svc.clock.unix_now());
     let mut verdicts = Vec::new();
     for f in &inv.files {
         let main = &f.paths[0];
-        let c = if wants_clamav(cfg.clamav_scope, f.kind) {
-            clam.results.get(main).map(Some)
+        let wants_c = wants_clamav(cfg.clamav_scope, f.kind);
+        let c = if wants_c {
+            clam.as_ref().and_then(|o| o.results.get(main))
         } else {
-            Some(None)
+            None
         };
-        let (Some(c), Some(d)) = (c, def.results.get(main)) else {
-            return Outcome::Error(
-                SystemError::new(
-                    SystemErrorCode::Internal,
-                    "an engine returned no result for a file",
-                )
-                .with_path(main.to_string_lossy()),
-            );
-        };
+        let d = def.as_ref().and_then(|o| o.results.get(main));
+        if !partial && ((wants_c && c.is_none()) || d.is_none()) {
+            return no_result("an engine returned no result for a file", main);
+        }
         let vt_lookup: Option<&Lookup> = vt_results.as_ref().and_then(|r| r.get(&f.sha256));
+        let mut vt_missing = false;
         let vt_ev = match (svc.virustotal, wants_vt(mode, f), vt_lookup) {
             (None, _, _) | (Some(_), false, _) => VtEvidence::NotUsed,
             (Some(_), true, Some(l)) => VtEvidence::Lookup(l),
+            (Some(_), true, None) if partial => {
+                vt_missing = true;
+                VtEvidence::NotUsed
+            }
             (Some(_), true, None) => {
-                return Outcome::Error(
-                    SystemError::new(
-                        SystemErrorCode::Internal,
-                        "VirusTotal returned no result for a file",
-                    )
-                    .with_path(main.to_string_lossy()),
-                );
+                return no_result("VirusTotal returned no result for a file", main);
             }
         };
+        let checks = checks_of(c, d, &vt_ev);
+        // An engine that should have answered and did not (only after an error).
+        let missing = (wants_c && c.is_none()) || d.is_none() || vt_missing;
         let info = sigs.get(main);
         let sig = info.map_or(Signature::Unknown, |i| i.status);
         let signer = info.and_then(|i| i.signer.clone());
@@ -599,7 +600,7 @@ fn scan_into(
             .copied()
             .filter(|s| !(valve && *s == crate::report::ReasonCategory::SteamEmulator))
             .collect();
-        let fv = evaluate(&Evidence {
+        let mut fv = evaluate(&Evidence {
             clamav: c,
             defender: d,
             virustotal: vt_ev,
@@ -607,6 +608,9 @@ fn scan_into(
             signature: sig,
             scanned_at: &scanned_at,
         });
+        if missing {
+            fv.verdict = fv.verdict.max(Verdict::Inconclusive);
+        }
         let path = display(main);
         for g in &fv.gaps {
             let mut gap = Gap::new(path.clone(), g.reason);
@@ -614,10 +618,11 @@ fn scan_into(
             gap.detail = Some(g.detail.clone());
             parts.gaps.push(gap);
         }
-        if !fv
-            .gaps
-            .iter()
-            .any(|g| crate::verdict::evaluate::counts(g.reason))
+        if !missing
+            && !fv
+                .gaps
+                .iter()
+                .any(|g| crate::verdict::evaluate::counts(g.reason))
         {
             parts.summary.scanned += 1;
         } else {
@@ -635,6 +640,7 @@ fn scan_into(
             signer,
             observations: fv.observations,
             reasons: fv.reasons,
+            checks: Some(checks),
         });
     }
     // Most serious first, then by path.
@@ -648,7 +654,44 @@ fn scan_into(
             .iter()
             .any(|g| crate::verdict::evaluate::counts(g.reason)),
     );
-    Outcome::Completed(verdict)
+    match error {
+        Some(e) => Outcome::Error(e),
+        None => Outcome::Completed(verdict),
+    }
+}
+
+fn check_of(o: Option<&FileOutcome>) -> Check {
+    match o {
+        None => Check::NotChecked,
+        Some(FileOutcome::Clean) => Check::Clean,
+        Some(FileOutcome::Detected { .. }) => Check::Detected,
+        Some(FileOutcome::Gap { .. }) => Check::Gap,
+    }
+}
+
+/// What each engine said about one file, for the report's per-file list.
+fn checks_of(c: Option<&FileOutcome>, d: Option<&FileOutcome>, vt: &VtEvidence<'_>) -> Checks {
+    let (virustotal, vt_detected, vt_total) = match vt {
+        VtEvidence::NotUsed => (Check::NotChecked, None, None),
+        VtEvidence::Lookup(Lookup::Found(r)) => (
+            if r.stats.malicious > 0 {
+                Check::Detected
+            } else {
+                Check::Clean
+            },
+            Some(r.stats.malicious),
+            Some(r.stats.total()),
+        ),
+        VtEvidence::Lookup(Lookup::Unknown) => (Check::Unknown, None, None),
+        VtEvidence::Lookup(Lookup::QuotaExhausted) => (Check::Gap, None, None),
+    };
+    Checks {
+        clamav: check_of(c),
+        defender: check_of(d),
+        virustotal,
+        vt_detected,
+        vt_total,
+    }
 }
 
 /// Paths in the report: without the `\\?\` prefix.
@@ -787,8 +830,47 @@ mod tests {
             // Defender is missing here: it still checks every file and fails.
             assert_eq!(r.engines.defender.status, EngineStatus::Failed);
             assert_eq!(r.status, ScanStatus::Error);
+            assert_eq!(r.verdict, None);
+            // The error report still lists the file, never as "nothing found".
+            assert_eq!(r.findings.len(), 1);
+            let f = &r.findings[0];
+            assert_eq!(f.verdict, Verdict::Inconclusive);
+            let checks = f.checks.unwrap();
+            assert_eq!(checks.clamav, Check::NotChecked);
+            assert_eq!(checks.defender, Check::NotChecked);
+            assert_eq!(checks.virustotal, Check::NotChecked);
+            assert_eq!(r.summary.scanned, 0);
             crate::schema_tests::assert_valid(&r);
         }
+    }
+
+    #[test]
+    fn checks_say_what_each_engine_answered() {
+        let gap = FileOutcome::Gap {
+            reason: crate::error::GapReason::TooLarge,
+            detail: "x".into(),
+        };
+        let c = checks_of(Some(&gap), Some(&FileOutcome::Clean), &VtEvidence::NotUsed);
+        assert_eq!(
+            (c.clamav, c.defender, c.virustotal),
+            (Check::Gap, Check::Clean, Check::NotChecked)
+        );
+        let unknown = Lookup::Unknown;
+        let c = checks_of(
+            None,
+            Some(&FileOutcome::Detected { label: "x".into() }),
+            &VtEvidence::Lookup(&unknown),
+        );
+        assert_eq!(
+            (c.clamav, c.defender, c.virustotal),
+            (Check::NotChecked, Check::Detected, Check::Unknown)
+        );
+        assert_eq!(c.vt_total, None);
+        let quota = Lookup::QuotaExhausted;
+        assert_eq!(
+            checks_of(None, None, &VtEvidence::Lookup(&quota)).virustotal,
+            Check::Gap
+        );
     }
 
     #[test]

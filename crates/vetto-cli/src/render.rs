@@ -1,8 +1,8 @@
 //! Human-readable output. Renders the core's report; decides nothing.
 
 use vetto_core::report::{
-    ClamavScope, EngineStatus, Finding, Observation, Reason, ReasonCategory, ReasonSource,
-    ScanReport, ScanStatus,
+    Check, Checks, ClamavScope, EngineStatus, Finding, Observation, Reason, ReasonCategory,
+    ReasonSource, ScanReport, ScanStatus,
 };
 use vetto_core::verdict::Verdict;
 
@@ -129,6 +129,32 @@ fn finding(f: &Finding, out: &mut String) {
     for o in &f.observations {
         out.push_str(&format!("      · {}\n", observation(*o)));
     }
+    if let Some(c) = &f.checks {
+        out.push_str(&format!("      engines: {}\n", checks_line(c)));
+    }
+}
+
+fn check_text(c: Check) -> &'static str {
+    match c {
+        Check::Clean => "nothing found",
+        Check::Detected => "detected",
+        Check::Gap => "not fully checked",
+        Check::Unknown => "never seen",
+        Check::NotChecked => "not checked",
+    }
+}
+
+/// `ClamAV nothing found · Defender detected · VirusTotal 3 of 70`.
+fn checks_line(c: &Checks) -> String {
+    let vt = match (c.virustotal, c.vt_detected, c.vt_total) {
+        (Check::Clean | Check::Detected, Some(d), Some(t)) => format!("{d} of {t}"),
+        (other, _, _) => check_text(other).to_owned(),
+    };
+    format!(
+        "ClamAV {} · Defender {} · VirusTotal {vt}",
+        check_text(c.clamav),
+        check_text(c.defender)
+    )
 }
 
 /// `vetto engines status`.
@@ -210,11 +236,22 @@ pub fn human(r: &ScanReport) -> String {
         (ScanStatus::Cancelled, _, _) => out.push_str("Cancelled. There is no verdict.\n\n"),
         _ => out.push_str("Error: incomplete report.\n\n"),
     }
+    // After an error every file is at least inconclusive: list only the ones
+    // an engine had something to say about.
     let flagged: Vec<&Finding> = r
         .findings
         .iter()
-        .filter(|f| f.verdict != Verdict::NothingFound)
+        .filter(|f| match r.status {
+            ScanStatus::Error => f.verdict > Verdict::Inconclusive || !f.reasons.is_empty(),
+            _ => f.verdict != Verdict::NothingFound,
+        })
         .collect();
+    if r.status == ScanStatus::Error && !r.findings.is_empty() {
+        out.push_str(&format!(
+            "Before it stopped, the engines had checked {} file(s).\n",
+            r.findings.len()
+        ));
+    }
     if !flagged.is_empty() {
         out.push_str(&format!("Findings ({}):\n", flagged.len()));
         for f in flagged {
@@ -279,6 +316,30 @@ mod tests {
         assert_eq!(esc("a\u{1b}[2Jb"), "a\\u{001b}[2Jb");
         assert_eq!(esc("invoice\u{202e}fdp.exe"), "invoice\\u{202e}fdp.exe");
         assert_eq!(esc("ação ü.txt"), "ação ü.txt");
+    }
+
+    #[test]
+    fn checks_line_names_every_engine() {
+        let c = Checks {
+            clamav: Check::NotChecked,
+            defender: Check::Clean,
+            virustotal: Check::Detected,
+            vt_detected: Some(3),
+            vt_total: Some(70),
+        };
+        assert_eq!(
+            checks_line(&c),
+            "ClamAV not checked · Defender nothing found · VirusTotal 3 of 70"
+        );
+        for c in [
+            Check::Clean,
+            Check::Detected,
+            Check::Gap,
+            Check::Unknown,
+            Check::NotChecked,
+        ] {
+            assert!(!check_text(c).contains("safe") && !check_text(c).contains("clean"));
+        }
     }
 
     #[test]

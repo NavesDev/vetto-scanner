@@ -85,7 +85,7 @@ ClamAV, Defender and VirusTotal each report one status:
 
 ### Report
 
-Every scan writes a JSON file to `%LOCALAPPDATA%\Vetto\reports\<timestamp>-<id>.json`, including scans that end in error or are cancelled. Reports are kept with no expiry. The schema is [report-schema.json](report-schema.json) (`schemaVersion: 1`). The UI shows the simple verdict; the report keeps every gap and failure with file, reason and severity.
+Every scan writes a JSON file to `%LOCALAPPDATA%\Vetto\reports\<timestamp>-<id>.json`, including scans that end in error or are cancelled. Reports are kept with no expiry. The schema is [report-schema.json](report-schema.json) (`schemaVersion: 1`). The UI shows the simple verdict; the report keeps every gap and failure with file, reason and severity. Every file is listed with what each engine said about it (`findings[].checks`: ClamAV, Defender, VirusTotal and its count), and the UI can show all files, not only the flagged ones. A scan that stops on a system error still has no verdict, but its report lists what the engines had already checked; those files are never _Nothing found_.
 
 File names and contents are untrusted data: they are JSON-escaped in the report and control characters are escaped in the terminal, so they cannot inject commands into an agent or a shell.
 
@@ -94,7 +94,7 @@ File names and contents are untrusted data: they are JSON-escaped in the report 
 ```text
 vetto scan <path>... [--mode auto|simple|composite] [--json] [--offline]
 vetto report list [--json]
-vetto report show <id> [--json]
+vetto report show <id | file.json> [--json]
 vetto report latest [--json]
 vetto engines status [--json]
 vetto engines update                 # runs FreshClam
@@ -120,7 +120,7 @@ Look approved on 2026-12-21: variation **A3 "Frosted"** of the [mockup](mockup/i
 | Result (simple) | Verdict card, reasons, engine status |
 | Result (composite) | Folder verdict, per-file list sorted by severity, gaps |
 | File detail | Reasons per engine, `detected/total`, label groups, signature |
-| History | Saved reports |
+| History | Saved reports; open a report file from any folder (another computer's, for example) |
 | Settings | VirusTotal key, engines (ClamAV database date, update), updates, theme, language |
 | Hard states | No key, no internet, quota exhausted, inconclusive, engine missing, error |
 

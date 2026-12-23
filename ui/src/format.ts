@@ -51,6 +51,11 @@ export function formatDate(iso: string | null | undefined, lang: string): string
 }
 
 /** VirusTotal count for a finding, as "39 / 66", if VirusTotal flagged it. */
+/** VirusTotal's part of a file's checks: "3 / 70" when it has counts. */
+export function vtCheckCount(c: { vtDetected?: number; vtTotal?: number }): string | null {
+  return c.vtDetected !== undefined && c.vtTotal !== undefined ? `${c.vtDetected} / ${c.vtTotal}` : null;
+}
+
 export function vtCount(f: { reasons: { source: string; detected?: number; total?: number }[] }): string | null {
   const r = f.reasons.find((x) => x.source === "virustotal" && x.detected !== undefined && x.total !== undefined);
   return r ? `${r.detected} / ${r.total}` : null;

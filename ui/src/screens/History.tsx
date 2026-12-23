@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { listReports } from "../api";
+import { listReports, openReport } from "../api";
 import type { Key } from "../shared/i18n";
 import type { SavedReport } from "../types";
 import { fileName, formatDate, outcomeOf, toneOf } from "../format";
@@ -18,6 +18,12 @@ export function History(props: { onOpen: (s: SavedReport) => void }) {
     <>
       <h1>{t("history.title")}</h1>
       <p className="mut center">{t("history.subtitle")}</p>
+      <div className="actions" style={{ justifyContent: "center" }}>
+        <button className="btn ghost" onClick={() => {
+          setError(null);
+          openReport().then((s) => { if (s) props.onOpen(s); }, (e: unknown) => setError(String(e)));
+        }}>{t("history.open")}</button>
+      </div>
       {error && <div className="banner v-r">{t("common.error")}: {error}</div>}
       {data && data.unreadable > 0 && <div className="banner v-a">{t("history.unreadable", { n: data.unreadable })}</div>}
       {data && data.reports.length === 0 && <p className="mut center">{t("history.empty")}</p>}

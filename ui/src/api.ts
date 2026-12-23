@@ -62,6 +62,15 @@ export async function pick(folder: boolean): Promise<string[]> {
   return Array.isArray(r) ? r : [r];
 }
 
+/** Asks for a report file (any folder) and reads it through the core. `null`: nothing picked. */
+export async function openReport(): Promise<SavedReport | null> {
+  if (!inTauri()) return sampleHistory[0];
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const r = await open({ multiple: false, directory: false, filters: [{ name: "Vetto report", extensions: ["json"] }] });
+  if (r === null || Array.isArray(r)) return null;
+  return call<SavedReport>("open_report", { path: r });
+}
+
 /** Own title bar (the window has no Windows frame). */
 export async function windowAction(a: "minimize" | "toggleMaximize" | "close"): Promise<void> {
   if (!inTauri()) return;
