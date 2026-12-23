@@ -170,5 +170,18 @@
   "window.minimize": "Minimize",
   "window.maximize": "Maximize",
   "window.close": "Close",
-  "common.error": "Error"
+  "common.error": "Error",
+  "settings.updates": "Updates",
+  "settings.updates.hint": "Vetto never checks on its own.",
+  "settings.updates.current": "Installed: {v}",
+  "settings.updates.check": "Check for updates",
+  "settings.updates.checking": "Checking…",
+  "settings.updates.newest": "This is the newest version.",
+  "settings.updates.available": "Version {v} is available.",
+  "settings.updates.install": "Install…",
+  "settings.updates.confirm": "Download, check its signature and install? Vetto will close and open again.",
+  "settings.updates.cancel": "Not now",
+  "settings.updates.installNow": "Install now",
+  "settings.updates.downloading": "Downloading…",
+  "settings.updates.progress": "Downloading: {p}%"
 }

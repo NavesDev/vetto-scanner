@@ -132,7 +132,7 @@ Look approved on 2026-12-21: variation **A3 "Frosted"** of the [mockup](mockup/i
 
 - Per-user installer, no admin, ClamAV bundled.
 - Two channels installed side by side: **Vetto** (`main`, releases `vX.Y.Z`) and **Vetto Dev** (`dev`, pre-releases `vX.Y.Z-dev.N`, newest 5 kept).
-- Every release lists the installer's SHA-256. Updates are verified with the Tauri updater signature and SHA-256.
+- Every release lists the installer's SHA-256. Updates are verified with a minisign signature (made in CI with the project's key) and SHA-256 before the installer starts; a mismatch deletes the download. `vetto update check` exits `0` when up to date, `10` when an update exists, `2` on error.
 
 ## 7. Done when
 

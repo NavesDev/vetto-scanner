@@ -170,5 +170,18 @@
   "window.minimize": "Minimizar",
   "window.maximize": "Maximizar",
   "window.close": "Fechar",
-  "common.error": "Erro"
+  "common.error": "Erro",
+  "settings.updates": "Atualizações",
+  "settings.updates.hint": "O Vetto nunca procura sozinho.",
+  "settings.updates.current": "Instalada: {v}",
+  "settings.updates.check": "Procurar atualizações",
+  "settings.updates.checking": "Procurando…",
+  "settings.updates.newest": "Esta é a versão mais nova.",
+  "settings.updates.available": "A versão {v} está disponível.",
+  "settings.updates.install": "Instalar…",
+  "settings.updates.confirm": "Baixar, conferir a assinatura e instalar? O Vetto vai fechar e abrir de novo.",
+  "settings.updates.cancel": "Agora não",
+  "settings.updates.installNow": "Instalar agora",
+  "settings.updates.downloading": "Baixando…",
+  "settings.updates.progress": "Baixando: {p}%"
 }

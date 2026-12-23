@@ -42,6 +42,8 @@ cargo run -p vetto-cli -- scan <path> --clamav executables   # all (default) | e
 $env:VT_API_KEY = "..."                         # overrides the key stored by `vetto config set-key`; never logged
 $env:VETTO_KEYRING_TEST = "1"                   # lets one test write and remove a test entry in Credential Manager
 $env:VETTO_VT_TEST = "1"                        # tests/virustotal_real.rs: 3 real hash lookups (EICAR hash, unknown hash, quota)
+$env:VETTO_UPDATE_SIG_TEST = "C:\path"         # folder with update.json + its installer signed with the real key: update.rs checks the signature
+cargo run -p vetto-cli -- update check          # exit 0 up to date, 10 update available, 2 error
 ```
 
 UI (`ui/`, React + Vite) and app (`app/src-tauri`, Tauri 2):
@@ -75,3 +77,4 @@ The app reads the same environment variables as the CLI. Shared wiring (location
 - ClamAV skips files above `--max-filesize` and calls them clean unless `--alert-exceeds-max` is set: always set it; `Heuristics.Limits.Exceeded` is a gap, not a detection.
 - `LNK1104` when linking from a deeply nested checkout means the 260-character path limit: set `CARGO_TARGET_DIR` to a short folder.
 - VirusTotal sends the same `429` for per-minute and daily quota; see the error policy.
+- Updates (D11): installers are signed in CI with the `TAURI_SIGNING_PRIVATE_KEY` / `_PASSWORD` repository secrets; the public key is `crates/vetto-core/src/update.pub`. Replacing the key means old installs can no longer update. The installer's `VETTO_VERSION` is what `update::VERSION` reports (crate version stays `0.0.0`).

@@ -18,6 +18,7 @@ use vetto_core::report::{ClamavScope, Mode, ScanReport};
 use vetto_core::scan::{self, Performance, Services, Stage};
 use vetto_core::setup::{self, EnginesStatus};
 use vetto_core::store;
+use vetto_core::update::{self, Update};
 
 /// Cancel flag for the running scan or database update.
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -204,6 +205,61 @@ async fn clear_key() -> Result<bool, String> {
         .map_err(|e| format!("the task failed: {e}"))?
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateStatus {
+    current: String,
+    dev_channel: bool,
+    /// `None`: this is the newest version.
+    available: Option<Update>,
+}
+
+/// D11: only when the user asks (Settings, "Check for updates").
+#[tauri::command]
+async fn check_update() -> Result<UpdateStatus, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let available =
+            update::check(&update::manifest_url(), update::VERSION).map_err(|e| msg(&e))?;
+        Ok(UpdateStatus {
+            current: update::VERSION.to_owned(),
+            dev_channel: update::DEV_CHANNEL,
+            available,
+        })
+    })
+    .await
+    .map_err(|e| format!("the task failed: {e}"))?
+}
+
+/// Downloads the update the user confirmed, checks SHA-256 and signature,
+/// starts the installer and closes the app so it can replace the files.
+/// Progress goes to the UI as `update-progress` ({done, total}).
+#[tauri::command]
+async fn install_update(app: AppHandle, update: Update) -> Result<(), String> {
+    let guard = BusyGuard::take()?;
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        let progress = |done: u64, total: Option<u64>| {
+            // A UI that cannot show progress still gets the result.
+            let _ = handle.emit(
+                "update-progress",
+                serde_json::json!({ "done": done, "total": total }),
+            );
+        };
+        let dir = std::env::temp_dir().join("vetto-update");
+        let installer = match update::download(&update, &dir, &STOP, &progress) {
+            Ok(p) => p,
+            Err(Interrupt::Cancelled) => return Err("Cancelled.".to_owned()),
+            Err(Interrupt::Failed(e)) => return Err(msg(&e)),
+        };
+        update::install(&installer).map_err(|e| msg(&e))
+    })
+    .await
+    .map_err(|e| format!("the task failed: {e}"))??;
+    app.exit(0);
+    Ok(())
+}
+
 fn main() {
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -215,7 +271,9 @@ fn main() {
             engines_status,
             update_engines,
             set_key,
-            clear_key
+            clear_key,
+            check_update,
+            install_update
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {

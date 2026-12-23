@@ -34,7 +34,10 @@ if ($Channel -eq "dev") {
 } else {
     Remove-Item Env:VETTO_CHANNEL -ErrorAction SilentlyContinue
 }
+if (-not $Version) { Remove-Item Env:VETTO_VERSION -ErrorAction SilentlyContinue }
 if ($Version) {
+    # The core reads it at build time (update::VERSION): reports and updates use it.
+    $env:VETTO_VERSION = $Version
     # A file, not a JSON argument: tauri.cmd would strip the quotes.
     $versionConf = Join-Path ([IO.Path]::GetTempPath()) "vetto-version.conf.json"
     @{ version = $Version } | ConvertTo-Json -Compress | Out-File -Encoding ascii $versionConf

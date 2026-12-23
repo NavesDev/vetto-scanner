@@ -344,7 +344,7 @@ impl ScanReport {
         Self {
             schema_version: SCHEMA_VERSION,
             id: parts.id,
-            vetto_version: env!("CARGO_PKG_VERSION").to_owned(),
+            vetto_version: crate::update::VERSION.to_owned(),
             rules_version: crate::verdict::rules::RULES_VERSION.to_owned(),
             started_at: parts.started_at,
             finished_at: parts.finished_at,

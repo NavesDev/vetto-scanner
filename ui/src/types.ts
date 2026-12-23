@@ -129,3 +129,18 @@ export type Performance = "light" | "balanced" | "fast";
 
 /** Which files ClamAV checks (core: report::ClamavScope). Defender checks all of them. */
 export type ClamavScope = "all" | "executables" | "off";
+
+/** A newer version on this channel (core: update::Update). */
+export interface UpdateInfo {
+  version: string;
+  url: string;
+  sha256: string;
+  signature: string;
+  notes?: string | null;
+}
+
+export interface UpdateStatus {
+  current: string;
+  devChannel: boolean;
+  available: UpdateInfo | null;
+}

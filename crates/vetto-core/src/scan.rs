@@ -276,7 +276,7 @@ pub fn run(
         "scan_start",
         serde_json::json!({
             "id": parts.id,
-            "vetto": env!("CARGO_PKG_VERSION"),
+            "vetto": crate::update::VERSION,
             "mode": mode,
             "inputs": parts.input,
             "performance": cfg.performance,

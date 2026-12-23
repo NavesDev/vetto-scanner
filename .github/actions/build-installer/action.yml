@@ -14,6 +14,9 @@ outputs:
   sha256:
     description: SHA-256 of the installer
     value: ${{ steps.build.outputs.sha256 }}
+  version:
+    description: The installer's version
+    value: ${{ steps.build.outputs.version }}
 runs:
   using: composite
   steps:
@@ -46,8 +49,16 @@ runs:
         $buildArgs = @{ Channel = "${{ inputs.channel }}" }
         if ("${{ inputs.version }}") { $buildArgs.Version = "${{ inputs.version }}" }
         ./scripts/build-installer.ps1 @buildArgs
-        $exe = Get-ChildItem "target/release/bundle/nsis/*-setup.exe" | Sort-Object LastWriteTime | Select-Object -Last 1
+        $built = Get-ChildItem "target/release/bundle/nsis/*-setup.exe" | Sort-Object LastWriteTime | Select-Object -Last 1
+        # No spaces: GitHub would rename the asset and the update address must match.
+        $exe = if ($built.Name.Contains(' ')) { Rename-Item $built.FullName ($built.Name -replace ' ', '.') -PassThru } else { $built }
         $hash = (Get-FileHash -Algorithm SHA256 $exe.FullName).Hash.ToLowerInvariant()
         "$hash  $($exe.Name)" | Out-File -Encoding ascii "$($exe.FullName).sha256"
+        # D11: updates are signed with the key in the repository secrets.
+        if (-not $env:TAURI_SIGNING_PRIVATE_KEY) { throw "TAURI_SIGNING_PRIVATE_KEY is not set: updates cannot be signed" }
+        & ./ui/node_modules/.bin/tauri.cmd signer sign $exe.FullName
+        if ($LASTEXITCODE -ne 0) { throw "signing failed" }
+        $version = if ("${{ inputs.version }}") { "${{ inputs.version }}" } else { (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq vetto-core | ForEach-Object version }
         "installer=$($exe.FullName)" >> $env:GITHUB_OUTPUT
         "sha256=$hash" >> $env:GITHUB_OUTPUT
+        "version=$version" >> $env:GITHUB_OUTPUT

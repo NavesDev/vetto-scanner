@@ -27,6 +27,9 @@ jobs:
           "version=$next-dev.${{ github.run_number }}" >> $env:GITHUB_OUTPUT
       - id: build
         uses: ./.github/actions/build-installer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           channel: dev
           version: ${{ steps.version.outputs.version }}
@@ -38,7 +41,20 @@ jobs:
         run: |
           $exe = "${{ steps.build.outputs.installer }}"
           $notes = "Vetto Dev build from ${{ github.sha }}. Installs side by side with Vetto.`n`n**Installer SHA-256:** ``${{ steps.build.outputs.sha256 }}``"
-          gh release create $env:TAG $exe "$exe.sha256" --prerelease --target "${{ github.sha }}" --title "Vetto Dev $env:TAG" --notes $notes
+          gh release create $env:TAG $exe "$exe.sha256" "$exe.sig" --prerelease --target "${{ github.sha }}" --title "Vetto Dev $env:TAG" --notes $notes
+      - name: Point the Dev update channel at this build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ steps.version.outputs.version }}
+        run: |
+          # D11: Vetto Dev reads releases/download/dev-channel/update.json.
+          ./scripts/write-update-manifest.ps1 -Installer "${{ steps.build.outputs.installer }}" -Version "${{ steps.version.outputs.version }}" -Tag $env:TAG -Notes "Vetto Dev build from ${{ github.sha }}"
+          gh release view dev-channel *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create dev-channel --prerelease --target "${{ github.sha }}" --title "Vetto Dev update channel" --notes "Not an installer: update.json tells Vetto Dev which build is the newest."
+          }
+          gh release upload dev-channel update.json --clobber
       - name: Keep the newest 5 dev pre-releases
         shell: pwsh
         env:

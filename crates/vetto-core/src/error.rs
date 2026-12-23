@@ -79,6 +79,10 @@ pub enum SystemErrorCode {
     VtInvalidResponse,
     ReportWriteFailed,
     ClamavUpdateFailed,
+    /// Checking for or downloading a Vetto update failed. Never inside a scan.
+    UpdateFailed,
+    /// A downloaded update did not match its SHA-256 or signature: not installed.
+    UpdateRejected,
     Internal,
 }
 

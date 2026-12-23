@@ -1,6 +1,6 @@
 // The only place that talks to the core (through Tauri commands). In a plain
 // browser (UI development) it answers with sample data instead.
-import type { ClamavScope, EnginesStatus, Performance, SavedReport, ScanResult, Stage } from "./types";
+import type { ClamavScope, EnginesStatus, Performance, SavedReport, ScanResult, Stage, UpdateInfo, UpdateStatus } from "./types";
 import { sampleEngines, sampleHistory, sampleReport } from "./mock";
 
 export const inTauri = (): boolean => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -60,6 +60,26 @@ export async function pick(folder: boolean): Promise<string[]> {
   const r = await open({ directory: folder, multiple: !folder });
   if (r === null) return [];
   return Array.isArray(r) ? r : [r];
+}
+
+export async function checkUpdate(): Promise<UpdateStatus> {
+  if (!inTauri()) {
+    await new Promise((r) => setTimeout(r, 600));
+    return { current: "0.0.1-dev.6", devChannel: true, available: { version: "0.0.1-dev.7", url: "", sha256: "", signature: "", notes: "Vetto Dev build" } };
+  }
+  return call<UpdateStatus>("check_update");
+}
+
+/** Downloads, checks and starts the installer; the app then closes. */
+export async function installUpdate(update: UpdateInfo): Promise<void> {
+  if (!inTauri()) return;
+  await call("install_update", { update });
+}
+
+export async function onUpdateProgress(handler: (done: number, total: number | null) => void): Promise<() => void> {
+  if (!inTauri()) return () => {};
+  const { listen } = await import("@tauri-apps/api/event");
+  return listen<{ done: number; total: number | null }>("update-progress", (e) => handler(e.payload.done, e.payload.total));
 }
 
 /** Asks for a report file (any folder) and reads it through the core. `null`: nothing picked. */

@@ -15,19 +15,20 @@ use clap::{Parser, Subcommand, ValueEnum};
 use vetto_core::clock::SystemClock;
 use vetto_core::engines::freshclam;
 use vetto_core::engines::virustotal::client::ApiKey;
-use vetto_core::error::EngineId;
+use vetto_core::error::{EngineId, Interrupt};
 use vetto_core::locations::reports as reports_dir;
 use vetto_core::platform::credentials;
 use vetto_core::report::{ClamavScope, Mode};
 use vetto_core::scan::{self, Performance, Services, Stage};
 use vetto_core::setup::{self, vt_key};
 use vetto_core::store;
+use vetto_core::update;
 use vetto_core::verdict::exit_code;
 
 #[derive(Parser, Debug)]
 #[command(
     name = "vetto",
-    version,
+    version = update::VERSION,
     about = "Checks files and explains why they were flagged. Never says \"safe\"."
 )]
 struct Cli {
@@ -512,7 +513,7 @@ fn config_cmd(action: ConfigAction) -> ExitCode {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let name = match cli.command {
+    match cli.command {
         Command::Scan {
             paths,
             mode,
@@ -520,14 +521,83 @@ fn main() -> ExitCode {
             offline,
             performance,
             clamav,
-        } => return scan_cmd(&paths, mode, json, offline, performance, clamav),
-        Command::Report { action } => return report_cmd(action),
-        Command::Config { action } => return config_cmd(action),
-        Command::Engines { action } => return engines_cmd(action),
-        Command::Update { .. } => "update",
+        } => scan_cmd(&paths, mode, json, offline, performance, clamav),
+        Command::Report { action } => report_cmd(action),
+        Command::Config { action } => config_cmd(action),
+        Command::Engines { action } => engines_cmd(action),
+        Command::Update { action } => update_cmd(action),
+    }
+}
+
+/// `update check` exits 0 when up to date, 10 when an update exists, 2 on
+/// error. `update install` asks first (unless `--yes`), downloads, checks the
+/// SHA-256 and signature, starts the installer and exits.
+fn update_cmd(action: UpdateAction) -> ExitCode {
+    use std::io::IsTerminal;
+    let fail = |e: vetto_core::error::SystemError| {
+        eprintln!("vetto: {}", render::esc(&e.message));
+        ExitCode::from(exit_code::ERROR)
     };
-    eprintln!("vetto: `{name}` is not implemented yet");
-    ExitCode::from(exit_code::ERROR)
+    let url = update::manifest_url();
+    let found = match update::check(&url, update::VERSION) {
+        Ok(f) => f,
+        Err(e) => return fail(e),
+    };
+    let Some(u) = found else {
+        println!("Vetto {} is the newest version.", update::VERSION);
+        return ExitCode::SUCCESS;
+    };
+    println!(
+        "Update available: {} (installed: {}).",
+        render::esc(&u.version),
+        update::VERSION
+    );
+    if let Some(n) = &u.notes {
+        println!("{}", render::esc(n));
+    }
+    let yes = match action {
+        UpdateAction::Check => return ExitCode::from(10),
+        UpdateAction::Install { yes } => yes,
+    };
+    if !yes {
+        if !std::io::stdin().is_terminal() {
+            eprintln!("vetto: confirm with --yes when not running in a terminal");
+            return ExitCode::from(exit_code::ERROR);
+        }
+        eprint!("Download and install it now? Vetto will close. [y/N] ");
+        let mut answer = String::new();
+        if let Err(e) = std::io::stdin().read_line(&mut answer) {
+            eprintln!("vetto: cannot read the answer: {e}");
+            return ExitCode::from(exit_code::ERROR);
+        }
+        if !matches!(answer.trim(), "y" | "Y" | "yes" | "s" | "S" | "sim") {
+            eprintln!("Not installed.");
+            return ExitCode::SUCCESS;
+        }
+    }
+    if ctrlc::set_handler(|| STOP.store(true, Ordering::Relaxed)).is_err() {
+        eprintln!("vetto: Ctrl+C will end the process");
+    }
+    let tenth = AtomicUsize::new(usize::MAX);
+    let progress = |done: u64, total: Option<u64>| {
+        if let Some(t) = total.filter(|t| *t > 0) {
+            let now = (done * 10 / t) as usize;
+            if tenth.swap(now, Ordering::Relaxed) != now {
+                eprintln!("Downloading: {}%", now * 10);
+            }
+        }
+    };
+    let dir = std::env::temp_dir().join("vetto-update");
+    let installer = match update::download(&u, &dir, &STOP, &progress) {
+        Ok(p) => p,
+        Err(Interrupt::Cancelled) => return ExitCode::from(130),
+        Err(Interrupt::Failed(e)) => return fail(e),
+    };
+    eprintln!("SHA-256 and signature match. Starting the installer…");
+    match update::install(&installer) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => fail(e),
+    }
 }
 
 #[cfg(test)]

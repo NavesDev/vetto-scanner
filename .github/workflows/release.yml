@@ -33,6 +33,9 @@ jobs:
           ref: ${{ needs.release-please.outputs.tag }}
       - id: build
         uses: ./.github/actions/build-installer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - name: Attach to the release
         shell: pwsh
         env:
@@ -40,7 +43,9 @@ jobs:
           TAG: ${{ needs.release-please.outputs.tag }}
         run: |
           $exe = "${{ steps.build.outputs.installer }}"
-          gh release upload $env:TAG $exe "$exe.sha256" --clobber
+          # D11: Vetto reads releases/latest/download/update.json.
+          ./scripts/write-update-manifest.ps1 -Installer $exe -Version "${{ steps.build.outputs.version }}" -Tag $env:TAG -Notes "Vetto $env:TAG"
+          gh release upload $env:TAG $exe "$exe.sha256" "$exe.sig" update.json --clobber
           $body = gh release view $env:TAG --json body --jq .body
           $note = "`n`n**Installer SHA-256:** ``${{ steps.build.outputs.sha256 }}``"
           gh release edit $env:TAG --notes "$body$note"

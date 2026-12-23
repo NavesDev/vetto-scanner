@@ -12,6 +12,7 @@ pub mod report;
 pub mod scan;
 pub mod setup;
 pub mod store;
+pub mod update;
 pub mod verdict;
 
 #[cfg(test)]

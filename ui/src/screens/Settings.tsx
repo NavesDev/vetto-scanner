@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { clearKey, enginesStatus, setKey, updateEngines } from "../api";
+import { checkUpdate, clearKey, enginesStatus, installUpdate, onUpdateProgress, setKey, updateEngines } from "../api";
 import type { Lang } from "../shared/i18n";
-import type { ClamavScope, EnginesStatus, Performance } from "../types";
+import type { ClamavScope, EnginesStatus, Performance, UpdateStatus } from "../types";
 import { formatDate } from "../format";
 import { useT } from "../ui";
 
@@ -138,6 +138,65 @@ export function Settings(props: {
           </div>
         </div>
       </div>
+      <Updates />
     </>
+  );
+}
+
+/** D11: checks only when asked; installing needs a second click. */
+function Updates() {
+  const { t } = useT();
+  const [state, setState] = useState<
+    | { s: "idle" }
+    | { s: "checking" }
+    | { s: "done"; u: UpdateStatus }
+    | { s: "confirm"; u: UpdateStatus }
+    | { s: "installing"; pct: number | null }
+    | { s: "error"; text: string }
+  >({ s: "idle" });
+
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    void onUpdateProgress((done, total) => setState({ s: "installing", pct: total ? Math.floor((done * 100) / total) : null })).then((f) => (off = f));
+    return () => off?.();
+  }, []);
+
+  const check = () => {
+    setState({ s: "checking" });
+    checkUpdate().then((u) => setState({ s: "done", u }), (e: unknown) => setState({ s: "error", text: String(e) }));
+  };
+  const install = (u: UpdateStatus) => {
+    if (!u.available) return;
+    setState({ s: "installing", pct: null });
+    installUpdate(u.available).catch((e: unknown) => setState({ s: "error", text: String(e) }));
+  };
+
+  return (
+    <div className="card glass" style={{ marginTop: 14 }}>
+      <h3>{t("settings.updates")}</h3>
+      <div className="set">
+        <span>
+          {state.s === "done" || state.s === "confirm" ? t("settings.updates.current", { v: state.u.current }) : t("settings.updates.hint")}
+          <br />
+          <span className="small mut">
+            {state.s === "checking" && t("settings.updates.checking")}
+            {state.s === "done" && (state.u.available ? t("settings.updates.available", { v: state.u.available.version }) : t("settings.updates.newest"))}
+            {state.s === "confirm" && t("settings.updates.confirm")}
+            {state.s === "installing" && (state.pct === null ? t("settings.updates.downloading") : t("settings.updates.progress", { p: state.pct }))}
+            {state.s === "error" && <span className="v-r">{state.text}</span>}
+          </span>
+        </span>
+        {state.s === "done" && state.u.available ? (
+          <button className="btn small" onClick={() => setState({ s: "confirm", u: state.u })}>{t("settings.updates.install")}</button>
+        ) : state.s === "confirm" ? (
+          <span className="actions">
+            <button className="btn small ghost" onClick={() => setState({ s: "done", u: state.u })}>{t("settings.updates.cancel")}</button>
+            <button className="btn small" onClick={() => install(state.u)}>{t("settings.updates.installNow")}</button>
+          </span>
+        ) : (
+          <button className="btn small ghost" disabled={state.s === "checking" || state.s === "installing"} onClick={check}>{t("settings.updates.check")}</button>
+        )}
+      </div>
+    </div>
   );
 }
