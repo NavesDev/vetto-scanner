@@ -1,6 +1,6 @@
 // The only place that talks to the core (through Tauri commands). In a plain
 // browser (UI development) it answers with sample data instead.
-import type { ClamavScope, EnginesStatus, Performance, SavedReport, ScanResult, Stage, UpdateInfo, UpdateStatus } from "./types";
+import type { ClamavScope, EnginesStatus, PendingScan, Performance, SavedReport, ScanResult, Stage, UpdateInfo, UpdateStatus } from "./types";
 import { sampleEngines, sampleHistory, sampleReport } from "./mock";
 
 export const inTauri = (): boolean => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -18,6 +18,24 @@ export async function scan(paths: string[], mode: ModeChoice, offline: boolean, 
     return { report: { ...sampleReport, input: paths }, savedTo: sampleHistory[0].path, saveError: null };
   }
   return call<ScanResult>("scan", { paths, mode, offline, performance, clamav });
+}
+
+/** D13: the scan that stopped before the end; rejects when it cannot be read. */
+export async function pendingScan(): Promise<PendingScan | null> {
+  if (!inTauri()) return { inputs: ["D:\\SteamLibrary\\steamapps\\common\\Marvel's Spider-Man 2"], startedAt: "2026-12-23T22:10:00Z", done: 812, total: 2400 };
+  return call<PendingScan | null>("pending_scan");
+}
+
+export async function discardScan(): Promise<void> {
+  if (inTauri()) await call("discard_scan");
+}
+
+export async function resumeScan(): Promise<ScanResult> {
+  if (!inTauri()) {
+    await new Promise((r) => setTimeout(r, 1200));
+    return { report: { ...sampleReport, resumedFrom: { id: "9778ea99388c", startedAt: "2026-12-23T22:10:00Z", reusedResults: 812 } }, savedTo: sampleHistory[0].path, saveError: null };
+  }
+  return call<ScanResult>("resume_scan");
 }
 
 export async function cancelScan(): Promise<void> {

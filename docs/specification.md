@@ -87,12 +87,15 @@ ClamAV, Defender and VirusTotal each report one status:
 
 Every scan writes a JSON file to `%LOCALAPPDATA%\Vetto\reports\<timestamp>-<id>.json`, including scans that end in error or are cancelled. Reports are kept with no expiry. The schema is [report-schema.json](report-schema.json) (`schemaVersion: 1`). The UI shows the simple verdict; the report keeps every gap and failure with file, reason and severity. Every file is listed with what each engine said about it (`findings[].checks`: ClamAV, Defender, VirusTotal and its count), and the UI can show all files, not only the flagged ones. A scan that stops on a system error still has no verdict, but its report lists what the engines had already checked; those files are never _Nothing found_.
 
+A scan that stops before the end (power cut, crash, error, cancel) can be resumed for 3 days: every file is read again, and engine answers are reused only for files whose SHA-256 has not changed (architecture D13). A new scan replaces the unfinished one.
+
 File names and contents are untrusted data: they are JSON-escaped in the report and control characters are escaped in the terminal, so they cannot inject commands into an agent or a shell.
 
 ## 4. CLI
 
 ```text
 vetto scan <path>... [--mode auto|simple|composite] [--json] [--offline]
+vetto scan --resume                  # goes on with the last scan that did not finish (D13)
 vetto report list [--json]
 vetto report show <id | file.json> [--json]
 vetto report latest [--json]

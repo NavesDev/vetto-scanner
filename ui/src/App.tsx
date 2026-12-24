@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
-import { cancelScan, enginesStatus, inTauri, onProgress, scan, updateEngines, windowAction, type ModeChoice } from "./api";
+import { cancelScan, enginesStatus, inTauri, onProgress, resumeScan, scan, updateEngines, windowAction, type ModeChoice } from "./api";
 import { detectLang, type Lang } from "./shared/i18n";
-import type { ClamavScope, EnginesStatus, Finding, Performance, ScanResult, SavedReport, Stage } from "./types";
+import type { ClamavScope, EnginesStatus, Finding, Performance, PendingScan, ScanResult, SavedReport, Stage } from "./types";
 import { Icon } from "./icons";
 import { LangContext, useT } from "./ui";
 import { Home } from "./screens/Home";
@@ -112,13 +112,13 @@ export function App() {
     return () => stop?.();
   }, []);
 
-  const start = useCallback(async (paths: string[], mode: ModeChoice, offline: boolean) => {
+  const run = useCallback(async (inputs: string[], go: () => Promise<ScanResult>) => {
     setStages([]);
     setCancelling(false);
     setFatal(null);
-    setView({ name: "scanning", inputs: paths });
+    setView({ name: "scanning", inputs });
     try {
-      const result = await scan(paths, mode, offline, performance, clamav);
+      const result = await go();
       setView({ name: "result", result });
     } catch (e) {
       // The command itself failed (not a scan error, which comes back as a report).
@@ -126,6 +126,13 @@ export function App() {
       setView({ name: "home" });
     }
   }, []);
+  // Reads the current Performance and ClamAV settings, not the ones at start-up.
+  const start = useCallback(
+    (paths: string[], mode: ModeChoice, offline: boolean) => run(paths, () => scan(paths, mode, offline, performance, clamav)),
+    [run, performance, clamav],
+  );
+  // D13: with the settings the unfinished scan was started with.
+  const resume = useCallback((p: PendingScan) => run(p.inputs, resumeScan), [run]);
 
   const current = view.name === "history" ? "history" : view.name === "settings" ? "settings" : "home";
   const busy = view.name === "scanning";
@@ -142,7 +149,7 @@ export function App() {
         <main className="main">
           {fatal && <div className="banner v-r" role="alert">{fatal}</div>}
           {view.name === "home" && (
-            <Home status={status} dbUpdate={dbUpdate} onDownloadDb={downloadDb} onStart={(p, m, o) => void start(p, m, o)} onAddKey={() => setView({ name: "settings" })} />
+            <Home status={status} dbUpdate={dbUpdate} onDownloadDb={downloadDb} onStart={(p, m, o) => void start(p, m, o)} onAddKey={() => setView({ name: "settings" })} onResume={(p) => void resume(p)} />
           )}
           {view.name === "scanning" && (
             <Scanning inputs={view.inputs} stages={stages} cancelling={cancelling}

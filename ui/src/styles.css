@@ -92,3 +92,4 @@ h3{font-size:16px;margin:0 0 10px;font-weight:600}
 code{font-family:"Cascadia Mono",Consolas,monospace;font-size:13px;overflow-wrap:anywhere}
 .stack>*+*{margin-top:12px}
 .notes{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}.notes ul{margin:6px 0 0;padding-left:18px}.notes li{margin:2px 0}
+.banner.resume{align-items:center;justify-content:space-between}.banner.resume .actions{flex:none;margin:0}

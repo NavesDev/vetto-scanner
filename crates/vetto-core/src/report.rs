@@ -318,6 +318,19 @@ pub struct ScanReport {
     pub findings: Vec<Finding>,
     pub gaps: Vec<Gap>,
     pub error: Option<ReportError>,
+    /// D13: this scan went on from an unfinished one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumed_from: Option<ResumedFrom>,
+}
+
+/// D13: the unfinished scan a resumed one went on from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumedFrom {
+    pub id: String,
+    pub started_at: String,
+    /// Engine answers reused because the file's SHA-256 had not changed.
+    pub reused_results: u64,
 }
 
 /// Everything a report holds except how it ended.
@@ -332,6 +345,7 @@ pub struct ReportParts {
     pub summary: Summary,
     pub findings: Vec<Finding>,
     pub gaps: Vec<Gap>,
+    pub resumed_from: Option<ResumedFrom>,
 }
 
 impl ScanReport {
@@ -357,6 +371,7 @@ impl ScanReport {
             findings: parts.findings,
             gaps: parts.gaps,
             error,
+            resumed_from: parts.resumed_from,
         }
     }
 
@@ -454,6 +469,7 @@ mod tests {
                 "Content\\Paks\\pakchunk0.pak",
                 GapReason::TooLarge,
             )],
+            resumed_from: None,
         }
     }
 

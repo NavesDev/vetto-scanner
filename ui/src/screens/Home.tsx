@@ -1,8 +1,45 @@
 import { useEffect, useState } from "react";
-import { onDrop, pick, type ModeChoice } from "../api";
+import { discardScan, onDrop, pendingScan, pick, type ModeChoice } from "../api";
+import { fileName, formatDate } from "../format";
 import { Icon } from "../icons";
-import type { EnginesStatus } from "../types";
+import type { EnginesStatus, PendingScan } from "../types";
 import { useT } from "../ui";
+
+/** D13: offers to go on with the scan that stopped before the end. */
+function Unfinished(props: { onResume: (p: PendingScan) => void }) {
+  const { t, lang } = useT();
+  const [state, setState] = useState<{ p: PendingScan } | { error: string } | null>(null);
+  useEffect(() => {
+    pendingScan().then((p) => setState(p && { p }), (e: unknown) => setState({ error: String(e) }));
+  }, []);
+  if (!state) return null;
+  const discard = () => discardScan().then(() => setState(null), (e: unknown) => setState({ error: String(e) }));
+  if ("error" in state) {
+    return (
+      <div className="banner v-a" role="status">
+        <span>{t("home.resume.unreadable", { e: state.error })}</span>
+        <button className="btn small ghost" onClick={() => void discard()}>{t("home.resume.discard")}</button>
+      </div>
+    );
+  }
+  const { p } = state;
+  const what = p.inputs.length === 1 ? fileName(p.inputs[0]) : t("home.resume.items", { n: p.inputs.length });
+  return (
+    <div className="banner glass resume" role="status">
+      <span>
+        <b>{t("home.resume.title", { what, date: formatDate(p.startedAt, lang) })}</b>
+        <br />
+        <span className="small">{p.total === null ? t("home.resume.early") : t("home.resume.progress", { done: p.done, total: p.total })}</span>
+        <br />
+        <span className="small mut">{t("home.resume.how")}</span>
+      </span>
+      <span className="actions">
+        <button className="btn small ghost" onClick={() => void discard()}>{t("home.resume.discard")}</button>
+        <button className="btn small" onClick={() => props.onResume(p)}>{t("home.resume.go")}</button>
+      </span>
+    </div>
+  );
+}
 
 export function Home(props: {
   status: EnginesStatus | null;
@@ -10,6 +47,7 @@ export function Home(props: {
   onDownloadDb: () => void;
   onStart: (paths: string[], mode: ModeChoice, offline: boolean) => void;
   onAddKey: () => void;
+  onResume: (p: PendingScan) => void;
 }) {
   const { t } = useT();
   const [mode, setMode] = useState<ModeChoice>("auto");
@@ -34,6 +72,7 @@ export function Home(props: {
     <>
       <h1>{t("home.title")}</h1>
       <p className="mut center">{t("home.subtitle")}</p>
+      <Unfinished onResume={props.onResume} />
       <div
         className={`drop glass${over ? " over" : ""}`}
         onDragOver={(e) => {

@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-Vetto is a Windows file checker: a **Rust core** (`crates/vetto-core`) used by a **CLI** (`crates/vetto-cli`, binary `vetto`) and a **Tauri 2 app** (`app/src-tauri` + React/TS UI in `ui/`). What it does: [docs/specification.md](docs/specification.md). How and why: [docs/architecture.md](docs/architecture.md) (decisions D1–D12, referenced from code comments). Verdict thresholds: [docs/verdict-rules.md](docs/verdict-rules.md). Errors: [docs/error-policy.md](docs/error-policy.md).
+Vetto is a Windows file checker: a **Rust core** (`crates/vetto-core`) used by a **CLI** (`crates/vetto-cli`, binary `vetto`) and a **Tauri 2 app** (`app/src-tauri` + React/TS UI in `ui/`). What it does: [docs/specification.md](docs/specification.md). How and why: [docs/architecture.md](docs/architecture.md) (decisions D1–D13, referenced from code comments). Verdict thresholds: [docs/verdict-rules.md](docs/verdict-rules.md). Errors: [docs/error-policy.md](docs/error-policy.md).
 
 ## Fixed rules (never break)
 
@@ -37,6 +37,8 @@ $env:VETTO_CLAMAV_DB = "C:\path\to\db"         # default: %LOCALAPPDATA%\Vetto\c
 $env:VETTO_REPORTS_DIR = "C:\path\to\reports" # default: %LOCALAPPDATA%\Vetto\reports
 $env:VETTO_CACHE_DIR = "C:\path\to\cache"     # default: %LOCALAPPDATA%\Vetto\cache (VirusTotal answers, 24 h)
 $env:VETTO_LOGS_DIR = "C:\path\to\logs"       # default: %LOCALAPPDATA%\Vetto\logs (one JSON-lines log per scan, newest 50)
+$env:VETTO_RESUME_FILE = "C:\path\resume.jsonl" # default: %LOCALAPPDATA%\Vetto\resume.jsonl (D13: the unfinished scan's journal)
+cargo run -p vetto-cli -- scan --resume          # goes on with the last unfinished scan; answers reused only for unchanged SHA-256
 cargo run -p vetto-cli -- scan <path> --performance light   # light | balanced (default) | fast: ClamAV processes at once
 cargo run -p vetto-cli -- scan <path> --clamav executables   # all (default) | executables | off: which files ClamAV checks
 $env:VT_API_KEY = "..."                         # overrides the key stored by `vetto config set-key`; never logged

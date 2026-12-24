@@ -83,6 +83,9 @@ pub enum SystemErrorCode {
     UpdateFailed,
     /// A downloaded update did not match its SHA-256 or signature: not installed.
     UpdateRejected,
+    /// The journal of an unfinished scan cannot be read: it cannot be resumed
+    /// (D13). Never inside a scan; a new scan replaces the journal.
+    ResumeUnreadable,
     Internal,
 }
 

@@ -3,6 +3,7 @@
 //! one verdict per file and the report. The first system error stops every
 //! stage (through the shared stop flag) and the report says `error`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,8 +21,9 @@ use crate::inventory::{self, InventoryConfig, UniqueFile};
 use crate::platform::signature::{self, SignatureConfig};
 use crate::report::{
     Check, Checks, ClamavScope, EngineReport, EngineStatus, Engines, Finding, Gap, Mode, Outcome,
-    ReportParts, ScanReport, Signature, Summary, VirusTotalReport,
+    ReportParts, ResumedFrom, ScanReport, Signature, Summary, VirusTotalReport,
 };
+use crate::resume::{self, Journal};
 use crate::verdict::evaluate::{Evidence, VtEvidence, evaluate};
 use crate::verdict::{Verdict, combine};
 
@@ -46,6 +48,17 @@ pub struct ScanConfig {
     pub clamav_scope: ClamavScope,
     /// Folder for the scan log (`<timestamp>-<id>.log`); `None` writes none.
     pub log_dir: Option<PathBuf>,
+    /// D13: the resume journal; `None` keeps none.
+    pub resume: Option<Resume>,
+}
+
+/// D13: where the journal goes, and the unfinished scan to go on from.
+pub struct Resume {
+    pub journal: PathBuf,
+    /// Saved in a new journal, so the scan can be run again the same way.
+    pub settings: resume::Settings,
+    /// `Some`: go on from this scan and append to its journal.
+    pub from: Option<resume::Saved>,
 }
 
 /// How much of the computer a scan may use. More ClamAV processes finish big
@@ -256,6 +269,7 @@ pub fn run(
         summary: Summary::default(),
         findings: Vec::new(),
         gaps: Vec::new(),
+        resumed_from: None,
     };
     let log_problem = cfg.log_dir.as_ref().and_then(|dir| {
         let mut problems = crate::obs::prune(dir, KEEP_LOGS.saturating_sub(1));
@@ -286,9 +300,44 @@ pub fn run(
             "virustotal": svc.virustotal.is_some(),
         }),
     );
+    let journal = cfg.resume.as_ref().and_then(|r| {
+        let j = match &r.from {
+            Some(_) => Journal::resume(&r.journal),
+            None => Journal::start(
+                &r.journal,
+                &parts.id,
+                &parts.started_at,
+                started,
+                &r.settings,
+            ),
+        };
+        j.map_err(|e| {
+            (svc.progress)(Stage::Warning {
+                message: format!("cannot save progress, so this scan cannot be resumed: {e}"),
+            });
+        })
+        .ok()
+    });
     let clock = std::time::Instant::now();
-    let outcome = scan_into(inputs, cfg, svc, stop, mode, &mut parts);
+    let outcome = scan_into(inputs, cfg, svc, stop, mode, journal.as_ref(), &mut parts);
     parts.finished_at = rfc3339(svc.clock.unix_now());
+    if let (Some(j), Some(r)) = (&journal, &cfg.resume) {
+        if let Some(p) = j.problem() {
+            (svc.progress)(Stage::Warning {
+                message: format!("{p}; this scan cannot be resumed"),
+            });
+        }
+        // Finished: nothing to resume. Stopped for any reason: keep it.
+        if matches!(outcome, Outcome::Completed(_)) {
+            if let Err(e) = resume::clear(&r.journal) {
+                (svc.progress)(Stage::Warning {
+                    message: format!("cannot delete the resume journal: {e}"),
+                });
+            }
+        } else {
+            j.sync();
+        }
+    }
     let report = ScanReport::build(parts, outcome);
     crate::obs::event(
         "scan_end",
@@ -315,6 +364,7 @@ fn scan_into(
     svc: &Services<'_>,
     stop: &AtomicBool,
     mode: Mode,
+    journal: Option<&Journal>,
     parts: &mut ReportParts,
 ) -> Outcome {
     (svc.progress)(Stage::Inventory);
@@ -360,13 +410,57 @@ fn scan_into(
         Err(Interrupt::Failed(e)) => return Outcome::Error(e),
     };
 
-    let main_paths: Vec<PathBuf> = inv.files.iter().map(|f| f.paths[0].clone()).collect();
-    let clam_paths: Vec<PathBuf> = inv
+    // D13: every file was read and hashed again above; an answer saved for the
+    // same SHA-256 is reused, ClamAV's only with the same database.
+    let sha_of: HashMap<PathBuf, String> = inv
         .files
         .iter()
-        .filter(|f| wants_clamav(cfg.clamav_scope, f.kind))
-        .map(|f| f.paths[0].clone())
+        .map(|f| (f.paths[0].clone(), f.sha256.clone()))
         .collect();
+    if let Some(j) = journal {
+        j.files(inv.files.len() as u64);
+    }
+    let saved = cfg.resume.as_ref().and_then(|r| r.from.as_ref());
+    let database = clamav::database_info(&cfg.clamav.database).map(|d| d.built_at);
+    let mut reused_clam = EngineOutput::default();
+    let mut reused_def = EngineOutput::default();
+    let mut main_paths: Vec<PathBuf> = Vec::new();
+    let mut clam_paths: Vec<PathBuf> = Vec::new();
+    for f in &inv.files {
+        let main = &f.paths[0];
+        match saved.and_then(|s| s.defender(&f.sha256)) {
+            Some(o) => {
+                reused_def.results.insert(main.clone(), o.clone());
+            }
+            None => main_paths.push(main.clone()),
+        }
+        if wants_clamav(cfg.clamav_scope, f.kind) {
+            match saved.and_then(|s| s.clamav(&f.sha256, database.as_deref())) {
+                Some(o) => {
+                    reused_clam.results.insert(main.clone(), o.clone());
+                }
+                None => clam_paths.push(main.clone()),
+            }
+        }
+    }
+    if let Some(s) = saved {
+        let reused = (reused_clam.results.len() + reused_def.results.len()) as u64;
+        crate::obs::event(
+            "resume",
+            serde_json::json!({
+                "from": s.id,
+                "reusedClamav": reused_clam.results.len(),
+                "reusedDefender": reused_def.results.len(),
+                "clamavLeft": clam_paths.len(),
+                "defenderLeft": main_paths.len(),
+            }),
+        );
+        parts.resumed_from = Some(ResumedFrom {
+            id: s.id.clone(),
+            started_at: s.started_at.clone(),
+            reused_results: reused,
+        });
+    }
     let vt_hashes: Vec<String> = inv
         .files
         .iter()
@@ -377,19 +471,26 @@ fn scan_into(
 
     let mut clam_cfg = cfg.clamav.clone();
     clam_cfg.workers = cfg.performance.clamav_workers(threads());
-    let total = main_paths.len();
-    let clam_total = clam_paths.len();
-    let clam_progress = |done: usize| {
+    let total = inv.files.len();
+    let clam_total = clam_paths.len() + reused_clam.results.len();
+    let (clam_reused, def_reused) = (reused_clam.results.len(), reused_def.results.len());
+    let clam_progress = |new: &EngineOutput, done: usize| {
+        if let Some(j) = journal {
+            j.results(EngineId::Clamav, new, &sha_of);
+        }
         (svc.progress)(Stage::Progress {
             engine: EngineId::Clamav,
-            done,
+            done: done + clam_reused,
             total: clam_total,
         });
     };
-    let def_progress = |done: usize| {
+    let def_progress = |new: &EngineOutput, done: usize| {
+        if let Some(j) = journal {
+            j.results(EngineId::Defender, new, &sha_of);
+        }
         (svc.progress)(Stage::Progress {
             engine: EngineId::Defender,
-            done,
+            done: done + def_reused,
             total,
         });
     };
@@ -406,9 +507,17 @@ fn scan_into(
     let run_defender = || {
         (svc.progress)(Stage::Defender { files: total });
         timed(EngineId::Defender, &|| {
+            // Resumed with every Defender answer saved: nothing left to run.
+            if main_paths.is_empty() && def_reused > 0 {
+                return Some(reused_def.clone());
+            }
             defender::scan(&cfg.defender, &main_paths, stop, &def_progress)
                 .map_err(|i| failure.record(i, stop))
                 .ok()
+                .map(|mut o| {
+                    o.results.extend(reused_def.results.clone());
+                    o
+                })
         })
     };
     let mut durations = [0u64; 3];
@@ -454,20 +563,29 @@ fn scan_into(
 
         // Nothing for ClamAV (turned off, or no executables): it does not start.
         let (clam, clam_ms) = if clam_paths.is_empty() {
-            let none = EngineOutput {
-                results: std::collections::BTreeMap::new(),
-            };
-            (Some((none, None)), 0)
+            // Resumed with every ClamAV answer saved: the version they were made with.
+            let version = saved
+                .filter(|_| clam_reused > 0)
+                .and_then(|s| s.clamav_version(database.as_deref()))
+                .cloned();
+            (Some((reused_clam.clone(), version)), 0)
         } else {
             (svc.progress)(Stage::Clamav { files: clam_total });
             let version = clamav::version(&clam_cfg, stop)
                 .map_err(|i| failure.record(i, stop))
                 .ok();
+            if let (Some(j), Some(v)) = (journal, &version) {
+                j.clamav(v, database.as_deref());
+            }
             let (clam_out, clam_ms) = timed(EngineId::Clamav, &|| {
                 version.as_ref()?;
                 clamav::scan(&clam_cfg, &clam_paths, stop, &clam_progress)
                     .map_err(|i| failure.record(i, stop))
                     .ok()
+            });
+            let clam_out = clam_out.map(|mut o| {
+                o.results.extend(reused_clam.results.clone());
+                o
             });
             (clam_out.zip(version).map(|(o, v)| (o, Some(v))), clam_ms)
         };
@@ -752,6 +870,7 @@ mod tests {
             vt_cache: None,
             performance: Performance::Light,
             log_dir: None,
+            resume: None,
             clamav_scope: ClamavScope::All,
         }
     }
@@ -842,6 +961,91 @@ mod tests {
             assert_eq!(r.summary.scanned, 0);
             crate::schema_tests::assert_valid(&r);
         }
+    }
+
+    /// D13: a scan stopped part way goes on from its journal. Only files whose
+    /// SHA-256 is unchanged keep their answers; a finished scan deletes it.
+    #[test]
+    fn a_resumed_scan_reuses_answers_only_for_unchanged_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("game");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::write(target.join("a.txt"), b"a").unwrap();
+        let journal = dir.path().join("resume.jsonl");
+        let settings = resume::Settings {
+            inputs: vec![target.clone()],
+            mode: None,
+            offline: true,
+            performance: Performance::Light,
+            clamav_scope: ClamavScope::Off,
+        };
+        let mut c = cfg(
+            dir.path().join("no-clamscan.exe"),
+            dir.path().to_path_buf(),
+            dir.path().join("no-mp.exe"),
+        );
+        c.clamav_scope = ClamavScope::Off;
+        c.resume = Some(Resume {
+            journal: journal.clone(),
+            settings: settings.clone(),
+            from: None,
+        });
+        // First run: Defender is missing, so it stops; the journal stays.
+        let r = run(
+            std::slice::from_ref(&target),
+            &c,
+            &svc(),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(r.status, ScanStatus::Error);
+        let saved = resume::load(&journal).unwrap().unwrap();
+        assert_eq!(saved.settings, settings);
+        assert_eq!(saved.done(), 0);
+
+        // As if Defender had answered for a.txt before the power cut.
+        let a = target.join("a.txt");
+        let sha = format!("{:x}", Sha256::digest(b"a"));
+        let j = Journal::resume(&journal).unwrap();
+        j.results(
+            EngineId::Defender,
+            &EngineOutput {
+                results: [(a.clone(), FileOutcome::Clean)].into(),
+            },
+            &[(a.clone(), sha)].into(),
+        );
+        drop(j);
+
+        // Changed since: checked again (and Defender is still missing).
+        std::fs::write(&a, b"changed").unwrap();
+        c.resume.as_mut().unwrap().from = resume::load(&journal).unwrap();
+        let r = run(
+            std::slice::from_ref(&target),
+            &c,
+            &svc(),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(r.status, ScanStatus::Error);
+        assert_eq!(r.resumed_from.as_ref().unwrap().reused_results, 0);
+        assert!(journal.exists());
+
+        // Same content again: Defender's answer is reused and the scan finishes.
+        std::fs::write(&a, b"a").unwrap();
+        let from = resume::load(&journal).unwrap().unwrap();
+        let first_id = from.id.clone();
+        c.resume.as_mut().unwrap().from = Some(from);
+        let r = run(
+            std::slice::from_ref(&target),
+            &c,
+            &svc(),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(r.status, ScanStatus::Completed, "{:?}", r.error);
+        let rf = r.resumed_from.as_ref().unwrap();
+        assert_eq!((rf.id.as_str(), rf.reused_results), (first_id.as_str(), 1));
+        assert_eq!(r.findings[0].checks.unwrap().defender, Check::Clean);
+        assert_eq!(r.engines.defender.status, EngineStatus::Completed);
+        assert!(!journal.exists(), "a finished scan deletes its journal");
+        crate::schema_tests::assert_valid(&r);
     }
 
     #[test]

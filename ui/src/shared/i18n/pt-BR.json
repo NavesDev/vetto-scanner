@@ -184,5 +184,15 @@
   "settings.updates.installNow": "Instalar agora",
   "settings.updates.downloading": "Baixando…",
   "settings.updates.progress": "Baixando: {p}%",
-  "settings.updates.notes": "Novidades da {v}"
+  "settings.updates.notes": "Novidades da {v}",
+  "home.resume.title": "A verificação de {what} parou antes do fim ({date}).",
+  "home.resume.items": "{n} itens",
+  "home.resume.progress": "{done} de {total} arquivos já tinham sido verificados pelo Defender.",
+  "home.resume.early": "Ela parou enquanto listava os arquivos.",
+  "home.resume.how": "Ao retomar, o Vetto lê todos os arquivos de novo e só reaproveita as respostas dos que não mudaram. Uma nova verificação substitui esta.",
+  "home.resume.go": "Retomar",
+  "home.resume.discard": "Descartar",
+  "home.resume.unreadable": "Não dá para retomar a verificação interrompida: {e}",
+  "result.canResume": "Dá para retomar na tela inicial: o que já foi verificado não é feito de novo.",
+  "result.resumed": "Retomada da verificação iniciada em {date}: {n} respostas reaproveitadas de arquivos que não mudaram."
 }

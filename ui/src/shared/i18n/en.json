@@ -184,5 +184,15 @@
   "settings.updates.installNow": "Install now",
   "settings.updates.downloading": "Downloading…",
   "settings.updates.progress": "Downloading: {p}%",
-  "settings.updates.notes": "What is new in {v}"
+  "settings.updates.notes": "What is new in {v}",
+  "home.resume.title": "The scan of {what} stopped before the end ({date}).",
+  "home.resume.items": "{n} items",
+  "home.resume.progress": "{done} of {total} files were already checked by Defender.",
+  "home.resume.early": "It stopped while listing the files.",
+  "home.resume.how": "Resuming reads every file again and reuses answers only for files that have not changed. A new scan replaces this one.",
+  "home.resume.go": "Resume",
+  "home.resume.discard": "Discard",
+  "home.resume.unreadable": "The unfinished scan cannot be resumed: {e}",
+  "result.canResume": "It can be resumed from the home screen: what was already checked is not done again.",
+  "result.resumed": "Resumed from the scan started {date}: {n} answers reused for files that had not changed."
 }

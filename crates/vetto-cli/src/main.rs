@@ -12,13 +12,14 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use clap::{Parser, Subcommand, ValueEnum};
-use vetto_core::clock::SystemClock;
+use vetto_core::clock::{Clock, SystemClock};
 use vetto_core::engines::freshclam;
 use vetto_core::engines::virustotal::client::ApiKey;
 use vetto_core::error::{EngineId, Interrupt};
 use vetto_core::locations::reports as reports_dir;
 use vetto_core::platform::credentials;
 use vetto_core::report::{ClamavScope, Mode};
+use vetto_core::resume;
 use vetto_core::scan::{self, Performance, Services, Stage};
 use vetto_core::setup::{self, vt_key};
 use vetto_core::store;
@@ -40,8 +41,13 @@ struct Cli {
 enum Command {
     /// Scan files or a folder. Exit: 0 nothing found, 10 suspicious, 20 dangerous, 30 inconclusive, 2 error.
     Scan {
-        #[arg(required = true)]
+        #[arg(required_unless_present = "resume")]
         paths: Vec<PathBuf>,
+        /// Go on with the last scan that did not finish (power cut, crash,
+        /// Ctrl+C), with its settings. Every file is read again; answers are
+        /// reused only for files that have not changed.
+        #[arg(long, conflicts_with_all = ["paths", "mode", "offline", "performance", "clamav"])]
+        resume: bool,
         #[arg(long, value_enum, default_value_t = ModeArg::Auto)]
         mode: ModeArg,
         /// Print only the JSON report on stdout; progress goes to stderr.
@@ -335,12 +341,53 @@ fn report_cmd(action: ReportAction) -> ExitCode {
 
 fn scan_cmd(
     paths: &[PathBuf],
+    resume: bool,
     mode: ModeArg,
     json: bool,
     offline: bool,
     performance: PerformanceArg,
     clamav: ClamavArg,
 ) -> ExitCode {
+    let now = SystemClock.unix_now();
+    // D13: the unfinished scan, to go on with (--resume) or to say it is replaced.
+    let pending = setup::pending_scan(now);
+    let from = if resume {
+        match pending {
+            Ok(Some(s)) => {
+                eprintln!(
+                    "Resuming the scan of {} started {}: {} file(s) already checked by Defender. Every file is read again; answers are reused only for files that have not changed.",
+                    s.settings
+                        .inputs
+                        .iter()
+                        .map(|p| render::esc(&p.to_string_lossy()))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    s.started_at,
+                    s.done()
+                );
+                Some(s)
+            }
+            Ok(None) => {
+                eprintln!("vetto: no unfinished scan to resume (the last one is kept for 3 days)");
+                return ExitCode::from(exit_code::ERROR);
+            }
+            Err(e) => {
+                eprintln!(
+                    "vetto: cannot resume: {}. A new scan replaces it.",
+                    render::esc(&e.message)
+                );
+                return ExitCode::from(exit_code::ERROR);
+            }
+        }
+    } else {
+        if let Ok(Some(s)) = &pending {
+            eprintln!(
+                "Note: this replaces the unfinished scan started {} (`vetto scan --resume` goes on with it).",
+                s.started_at
+            );
+        }
+        None
+    };
     let mut inputs = Vec::new();
     for p in paths {
         match std::path::absolute(p) {
@@ -356,6 +403,23 @@ fn scan_cmd(
         }
     }
     let reports = reports_dir();
+    let settings = resume::Settings {
+        inputs,
+        mode: match mode {
+            ModeArg::Auto => None,
+            ModeArg::Simple => Some(Mode::Simple),
+            ModeArg::Composite => Some(Mode::Composite),
+        },
+        offline,
+        performance: performance.into(),
+        clamav_scope: clamav.into(),
+    };
+    let cfg = setup::resumable_config(settings, from);
+    let Some(r) = &cfg.resume else {
+        return ExitCode::from(exit_code::ERROR);
+    };
+    let inputs = r.settings.inputs.clone();
+    let offline = r.settings.offline;
 
     let key = if offline {
         None
@@ -369,13 +433,6 @@ fn scan_cmd(
         }
     };
     let client = key.map(setup::vt_client);
-    let mode = match mode {
-        ModeArg::Auto => None,
-        ModeArg::Simple => Some(Mode::Simple),
-        ModeArg::Composite => Some(Mode::Composite),
-    };
-    let mut cfg = setup::scan_config(mode, offline, performance.into());
-    cfg.clamav_scope = clamav.into();
     // Last tenth printed per engine (ClamAV, Defender), so progress stays short.
     let tenths = [AtomicUsize::new(usize::MAX), AtomicUsize::new(usize::MAX)];
     let progress = |s: Stage| {
@@ -516,12 +573,13 @@ fn main() -> ExitCode {
     match cli.command {
         Command::Scan {
             paths,
+            resume,
             mode,
             json,
             offline,
             performance,
             clamav,
-        } => scan_cmd(&paths, mode, json, offline, performance, clamav),
+        } => scan_cmd(&paths, resume, mode, json, offline, performance, clamav),
         Command::Report { action } => report_cmd(action),
         Command::Config { action } => config_cmd(action),
         Command::Engines { action } => engines_cmd(action),
@@ -629,12 +687,14 @@ mod tests {
         match cli.command {
             Command::Scan {
                 paths,
+                resume,
                 json,
                 offline,
                 mode,
                 performance,
                 clamav,
             } => {
+                assert!(!resume);
                 assert!(matches!(performance, PerformanceArg::Fast));
                 assert!(matches!(clamav, ClamavArg::Executables));
                 assert_eq!(paths, vec![PathBuf::from("a b.zip")]);
@@ -648,6 +708,23 @@ mod tests {
     #[test]
     fn scan_requires_a_path() {
         assert!(Cli::try_parse_from(["vetto", "scan"]).is_err());
+    }
+
+    /// D13: --resume takes the unfinished scan's own paths and settings.
+    #[test]
+    fn resume_needs_no_path_and_takes_no_settings() {
+        assert!(Cli::try_parse_from(["vetto", "scan", "--resume"]).is_ok());
+        assert!(Cli::try_parse_from(["vetto", "scan", "--resume", "--json"]).is_ok());
+        for extra in [
+            &["x"][..],
+            &["--offline"],
+            &["--clamav", "off"],
+            &["--performance", "fast"],
+        ] {
+            let mut args = vec!["vetto", "scan", "--resume"];
+            args.extend_from_slice(extra);
+            assert!(Cli::try_parse_from(args).is_err(), "{extra:?}");
+        }
     }
 
     #[test]

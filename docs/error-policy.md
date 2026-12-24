@@ -47,6 +47,7 @@ Severity is informative; it never changes the verdict precedence.
 | `clamav_update_failed` | `vetto engines update`: FreshClam could not update the ClamAV database (no connection, mirror refused, disk full). Never inside a scan |
 | `update_failed` | Checking for or downloading a Vetto update failed (no connection, GitHub error, a manifest that does not parse). Never inside a scan; nothing is installed |
 | `update_rejected` | A downloaded update's SHA-256 or signature does not match, or its address is not this project's releases. The file is deleted and nothing is installed |
+| `resume_unreadable` | The journal of an unfinished scan (D13) cannot be read: a bad line, another format, or a read error. Nothing is resumed; the user can discard it, and a new scan replaces it. A line cut short at the very end (power cut) is not an error: it is dropped |
 | `internal` | Any unexpected failure, including a panic in a worker |
 
 ## VirusTotal responses

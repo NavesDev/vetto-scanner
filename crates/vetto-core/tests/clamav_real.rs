@@ -144,7 +144,7 @@ fn detects_clean_and_sample_with_hard_names() {
         &l.cfg,
         &[sample.clone(), clean.clone(), hostile.clone(), long.clone()],
         &AtomicBool::new(false),
-        &|_| {},
+        &|_, _| {},
     )
     .unwrap();
     assert_eq!(
@@ -173,7 +173,7 @@ fn over_the_limit_is_a_gap() {
         &l.cfg,
         std::slice::from_ref(&big),
         &AtomicBool::new(false),
-        &|_| {},
+        &|_, _| {},
     )
     .unwrap();
     assert!(matches!(
@@ -201,7 +201,7 @@ fn unreadable_file_is_a_gap() {
         &l.cfg,
         std::slice::from_ref(&locked),
         &AtomicBool::new(false),
-        &|_| {},
+        &|_, _| {},
     );
     let undo = std::process::Command::new("icacls")
         .arg(&locked)
@@ -227,7 +227,7 @@ fn vanished_file_is_a_gap() {
         &l.cfg,
         std::slice::from_ref(&gone),
         &AtomicBool::new(false),
-        &|_| {},
+        &|_, _| {},
     )
     .unwrap();
     assert!(matches!(
@@ -245,7 +245,7 @@ fn corrupt_database_stops_the_scan() {
     let l = lab(exe);
     fs::write(l.cfg.database.join("broken.cvd"), b"not a database").unwrap();
     let f = file(&l.root, "a.txt", b"a");
-    match scan(&l.cfg, &[f], &AtomicBool::new(false), &|_| {}) {
+    match scan(&l.cfg, &[f], &AtomicBool::new(false), &|_, _| {}) {
         Err(Interrupt::Failed(e)) => assert!(
             matches!(
                 e.code,

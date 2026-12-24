@@ -55,6 +55,11 @@ pub fn logs() -> PathBuf {
     env_path("VETTO_LOGS_DIR", || app_data().join("logs"))
 }
 
+/// D13: the journal of the last scan that did not finish (one at a time).
+pub fn resume_journal() -> PathBuf {
+    env_path("VETTO_RESUME_FILE", || app_data().join("resume.jsonl"))
+}
+
 pub fn vt_cache() -> PathBuf {
     env_path("VETTO_CACHE_DIR", || app_data().join("cache")).join("vt")
 }

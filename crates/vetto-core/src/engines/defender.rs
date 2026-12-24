@@ -143,13 +143,13 @@ fn interrupted(run: &ProcessOutput) -> bool {
 /// A file that takes longer than this is named in the scan log.
 const SLOW: Duration = Duration::from_secs(5);
 
-/// Scans each file (absolute path) on its own. `progress` gets the number of
-/// files done after each one.
+/// Scans each file (absolute path) on its own. `progress` gets each file's
+/// result and the number of files done.
 pub fn scan(
     cfg: &DefenderConfig,
     files: &[PathBuf],
     cancel: &AtomicBool,
-    progress: &(dyn Fn(usize) + Sync),
+    progress: super::Progress<'_>,
 ) -> Result<EngineOutput, Interrupt> {
     if !cfg.mpcmdrun.is_file() {
         return Err(err(
@@ -205,8 +205,11 @@ pub fn scan(
             );
         }
         let outcome = parse(&run).map_err(|e| e.with_path(f.to_string_lossy()))?;
+        let one = EngineOutput {
+            results: std::collections::BTreeMap::from([(f.clone(), outcome.clone())]),
+        };
         out.results.insert(f.clone(), outcome);
-        progress(out.results.len());
+        progress(&one, out.results.len());
     }
     Ok(out)
 }
@@ -395,7 +398,7 @@ Resources               : 1 total\n\
             &cfg,
             &[PathBuf::from(r"C:\t\a")],
             &AtomicBool::new(false),
-            &|_| {},
+            &|_, _| {},
         );
         assert!(
             matches!(r, Err(Interrupt::Failed(e)) if e.code == SystemErrorCode::DefenderUnavailable)

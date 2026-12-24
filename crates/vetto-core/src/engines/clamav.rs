@@ -312,13 +312,13 @@ fn split_by_size(files: &[PathBuf], max_mib: u32) -> (Vec<PathBuf>, Vec<PathBuf>
 }
 
 /// Scans `files` (absolute paths of regular files) in batches, with up to
-/// `cfg.workers` clamscan processes at once. `progress` gets the number of
-/// files done after each batch.
+/// `cfg.workers` clamscan processes at once. `progress` gets each batch's
+/// results and the number of files done.
 pub fn scan(
     cfg: &ClamavConfig,
     files: &[PathBuf],
     cancel: &AtomicBool,
-    progress: &(dyn Fn(usize) + Sync),
+    progress: super::Progress<'_>,
 ) -> Result<EngineOutput, Interrupt> {
     if !cfg.database.is_dir() {
         return Err(SystemError::new(
@@ -351,7 +351,7 @@ pub fn scan(
             SystemError::new(SystemErrorCode::Internal, "relative path given to clamav").into(),
         );
     }
-    progress(all.results.len());
+    progress(&all, all.results.len());
     // Largest files first, so the slow ones start early and workers finish together.
     let mut small = small;
     small.sort_by_cached_key(|f| std::cmp::Reverse(file_size(f)));
@@ -380,8 +380,9 @@ pub fn scan(
                     };
                     match r {
                         Ok(out) => {
+                            let done = guard.0.results.len() + out.results.len();
+                            progress(&out, done);
                             guard.0.results.extend(out.results);
-                            progress(guard.0.results.len());
                         }
                         Err(i) => {
                             failed.store(true, Ordering::Relaxed);
@@ -786,7 +787,7 @@ mod tests {
     #[test]
     fn missing_database_folder_stops_before_running() {
         let cfg = ClamavConfig::new(p(r"C:\nope\clamscan.exe"), p(r"C:\nope\db"));
-        let r = scan(&cfg, &[p(r"C:\t\a")], &AtomicBool::new(false), &|_| {});
+        let r = scan(&cfg, &[p(r"C:\t\a")], &AtomicBool::new(false), &|_, _| {});
         assert!(
             matches!(r, Err(Interrupt::Failed(e)) if e.code == SystemErrorCode::ClamavDatabaseInvalid)
         );

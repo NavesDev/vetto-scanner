@@ -17,6 +17,7 @@ use crate::locations;
 use crate::platform::credentials;
 use crate::platform::signature::SignatureConfig;
 use crate::report::Mode;
+use crate::resume;
 use crate::scan::{Performance, ScanConfig, VtUnused};
 
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -72,8 +73,35 @@ pub fn scan_config(mode: Option<Mode>, offline: bool, performance: Performance) 
         vt_cache: Some(locations::vt_cache()),
         performance,
         log_dir: Some(locations::logs()),
+        resume: None,
         clamav_scope: crate::report::ClamavScope::All,
     }
+}
+
+/// D13: the scan that stopped before the end, if it can still be resumed.
+/// One older than [`resume::MAX_AGE_SECS`] is not offered: the next scan
+/// replaces it.
+pub fn pending_scan(now_unix: i64) -> Result<Option<resume::Saved>, SystemError> {
+    Ok(resume::load(&locations::resume_journal())?.filter(|s| !s.expired(now_unix)))
+}
+
+/// D13: forgets the unfinished scan.
+pub fn discard_pending() -> std::io::Result<()> {
+    resume::clear(&locations::resume_journal())
+}
+
+/// The scan configuration for `settings`, with a resume journal. `from`: go
+/// on from that unfinished scan (its settings win).
+pub fn resumable_config(settings: resume::Settings, from: Option<resume::Saved>) -> ScanConfig {
+    let settings = from.as_ref().map_or(settings, |s| s.settings.clone());
+    let mut cfg = scan_config(settings.mode, settings.offline, settings.performance);
+    cfg.clamav_scope = settings.clamav_scope;
+    cfg.resume = Some(crate::scan::Resume {
+        journal: locations::resume_journal(),
+        settings,
+        from,
+    });
+    cfg
 }
 
 #[derive(Serialize, Debug)]

@@ -233,8 +233,17 @@ pub fn human(r: &ScanReport) -> String {
             }
             out.push('\n');
         }
-        (ScanStatus::Cancelled, _, _) => out.push_str("Cancelled. There is no verdict.\n\n"),
+        (ScanStatus::Cancelled, _, _) => out.push_str(
+            "Cancelled. There is no verdict. `vetto scan --resume` goes on from here.\n\n",
+        ),
         _ => out.push_str("Error: incomplete report.\n\n"),
+    }
+    if let Some(rf) = &r.resumed_from {
+        out.push_str(&format!(
+            "Resumed from the scan started {}: {} answer(s) reused for files that had not changed.\n\n",
+            esc(&rf.started_at),
+            rf.reused_results
+        ));
     }
     // After an error every file is at least inconclusive: list only the ones
     // an engine had something to say about.

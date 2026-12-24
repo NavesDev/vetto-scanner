@@ -8,13 +8,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
-use vetto_core::clock::SystemClock;
+use vetto_core::clock::{Clock, SystemClock};
 use vetto_core::engines::freshclam;
 use vetto_core::engines::virustotal::client::ApiKey;
 use vetto_core::error::{Interrupt, SystemError};
 use vetto_core::locations;
 use vetto_core::platform::credentials;
 use vetto_core::report::{ClamavScope, Mode, ScanReport};
+use vetto_core::resume::{self, Saved};
 use vetto_core::scan::{self, Performance, Services, Stage};
 use vetto_core::setup::{self, EnginesStatus};
 use vetto_core::store;
@@ -80,17 +81,78 @@ async fn scan(
     if inputs.is_empty() {
         return Err("Nothing to scan.".to_owned());
     }
+    let settings = resume::Settings {
+        inputs,
+        mode,
+        offline,
+        performance,
+        clamav_scope: clamav,
+    };
+    run_scan(app, settings, None).await
+}
+
+/// D13: the scan that stopped before the end, as the UI shows it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PendingScan {
+    inputs: Vec<String>,
+    started_at: String,
+    /// Files Defender had answered for, out of `total` (when the inventory finished).
+    done: u64,
+    total: Option<u64>,
+    settings: resume::Settings,
+}
+
+/// `Ok(None)`: nothing to resume. `Err`: there is one but it cannot be read.
+#[tauri::command]
+fn pending_scan() -> Result<Option<PendingScan>, String> {
+    Ok(setup::pending_scan(SystemClock.unix_now())
+        .map_err(|e| msg(&e))?
+        .map(|s| PendingScan {
+            inputs: s
+                .settings
+                .inputs
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect(),
+            started_at: s.started_at.clone(),
+            done: s.done(),
+            total: s.unique,
+            settings: s.settings,
+        }))
+}
+
+#[tauri::command]
+fn discard_scan() -> Result<(), String> {
+    setup::discard_pending().map_err(|e| format!("cannot delete the unfinished scan: {e}"))
+}
+
+/// Goes on with the unfinished scan, with its own settings.
+#[tauri::command]
+async fn resume_scan(app: AppHandle) -> Result<ScanResult, String> {
+    let from = setup::pending_scan(SystemClock.unix_now())
+        .map_err(|e| msg(&e))?
+        .ok_or_else(|| "There is no unfinished scan to resume.".to_owned())?;
+    let settings = from.settings.clone();
+    run_scan(app, settings, Some(from)).await
+}
+
+async fn run_scan(
+    app: AppHandle,
+    settings: resume::Settings,
+    from: Option<Saved>,
+) -> Result<ScanResult, String> {
     let guard = BusyGuard::take()?;
     tauri::async_runtime::spawn_blocking(move || {
         let _guard = guard;
-        let key = if offline {
+        let key = if settings.offline {
             None
         } else {
             setup::vt_key().map_err(|e| msg(&e))?.map(|(k, _)| k)
         };
         let client = key.map(setup::vt_client);
-        let mut cfg = setup::scan_config(mode, offline, performance);
-        cfg.clamav_scope = clamav;
+        let inputs = settings.inputs.clone();
+        let cfg = setup::resumable_config(settings, from);
         let progress = |s: Stage| {
             // A UI that cannot receive progress still gets the final report.
             let _ = app.emit("scan-progress", s);
@@ -266,6 +328,9 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             scan,
             cancel_scan,
+            pending_scan,
+            discard_scan,
+            resume_scan,
             list_reports,
             open_report,
             engines_status,

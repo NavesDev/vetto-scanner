@@ -13,7 +13,9 @@ use std::path::PathBuf;
 
 use crate::error::GapReason;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Serialized only in the resume journal (D13), never in the report.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum FileOutcome {
     /// The engine checked the file and reported nothing.
     Clean,
@@ -27,3 +29,7 @@ pub enum FileOutcome {
 pub struct EngineOutput {
     pub results: BTreeMap<PathBuf, FileOutcome>,
 }
+
+/// Told after each file or batch: the results just finished, and how many
+/// files are done so far. D13 writes them to the resume journal.
+pub type Progress<'a> = &'a (dyn Fn(&EngineOutput, usize) + Sync);

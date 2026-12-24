@@ -44,7 +44,7 @@ fn clean_files_with_hard_names_and_a_vanished_file() {
     let gone = dir.path().join("gone.bin");
 
     let files: Vec<PathBuf> = vec![plain.clone(), accented.clone(), long.clone(), gone.clone()];
-    let r = scan(&cfg, &files, &AtomicBool::new(false), &|_| {}).unwrap();
+    let r = scan(&cfg, &files, &AtomicBool::new(false), &|_, _| {}).unwrap();
     assert_eq!(r.results[&plain], FileOutcome::Clean);
     assert_eq!(r.results[&accented], FileOutcome::Clean);
     assert_eq!(r.results[&long], FileOutcome::Clean);

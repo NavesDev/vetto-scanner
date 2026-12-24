@@ -79,6 +79,10 @@ export function Result(props: {
       {r.status === "error" && r.findings.length > 0 && (
         <div className="banner v-a">{t("result.partial", { n: r.findings.length })}</div>
       )}
+      {r.status !== "completed" && <p className="small mut center">{t("result.canResume")}</p>}
+      {r.resumedFrom && (
+        <p className="small mut center">{t("result.resumed", { date: formatDate(r.resumedFrom.startedAt, lang), n: r.resumedFrom.reusedResults })}</p>
+      )}
 
       {r.findings.length > 0 && (
         <>

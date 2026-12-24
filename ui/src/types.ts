@@ -95,6 +95,8 @@ export interface ScanReport {
   findings: Finding[];
   gaps: Gap[];
   error: { code: string; message: string; engine: string | null; path: string | null } | null;
+  /** D13: this scan went on from an unfinished one. */
+  resumedFrom?: { id: string; startedAt: string; reusedResults: number };
 }
 
 export type Stage =
@@ -137,6 +139,15 @@ export interface UpdateInfo {
   sha256: string;
   signature: string;
   notes?: string | null;
+}
+
+/** D13: a scan that stopped before the end. */
+export interface PendingScan {
+  inputs: string[];
+  startedAt: string;
+  /** Files Defender had answered for, out of total (null before the file list was done). */
+  done: number;
+  total: number | null;
 }
 
 export interface UpdateStatus {

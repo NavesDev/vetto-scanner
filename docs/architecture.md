@@ -137,6 +137,18 @@ Each clamscan process loads the database (~20 s, ~1 GB of RAM). ClamAV files are
 
 **Approved look (2026-12-21): variation A3 "Frosted"** in [mockup/index.html](mockup/index.html). Milky glass panels (`backdrop-filter: blur(40px)`, panel colour at ~72% opacity) over a soft pastel gradient, light and dark; centred layout with a segmented pill navigation at the top; the verdict shown as a large icon inside concentric rings with the colour only on the icon; Poppins, warm neutrals and `#2f6fd6`. The other variations stay in the mockup for reference only.
 
+### D13. Resuming a scan that stopped
+
+**Context:** a big folder takes from 20 minutes to more than an hour. A power cut, a crash, a system error or Ctrl+C used to lose everything already checked.
+
+**Decision:** while a scan runs, `vetto-core/src/resume.rs` appends every ClamAV and Defender answer to one journal (`%LOCALAPPDATA%\Vetto\resume.jsonl`, JSON lines), keyed by the file's **SHA-256**, never by its path. The first line holds the scan's settings, so a resumed scan runs the same way. Lines are flushed one by one and pushed to the disk at least every 2 s; a line cut short by a power cut is dropped. A scan that finishes deletes the journal; one that stops for any reason keeps it.
+
+Resuming ("Resume" on the home screen, `vetto scan --resume`) **reads and hashes every file again**: this is the check of what was done. An answer is reused only for a file with the same SHA-256; ClamAV's only if it was made with the same database. Everything else goes through the engines as usual; VirusTotal answers come back from its own 24-hour cache. The verdict is worked out again from all the answers. The report says `resumedFrom` (the first scan and how many answers were reused).
+
+- Only the last unfinished scan is kept; a new scan replaces it. It is offered for 3 days, after which Defender's definitions have moved on.
+- The journal is a convenience like the scan log: if it cannot be written the scan goes on with a warning, and it never changes a verdict. A journal that cannot be read is `resume_unreadable` (nothing is resumed; it can be discarded).
+- Hashing again costs time (about 14 minutes for 122 GB on a hard disk), but a file can change without its size or date changing, and an answer for other contents would be a wrong result.
+
 ## Folder structure
 
 ```

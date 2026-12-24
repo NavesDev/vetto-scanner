@@ -9,6 +9,7 @@ pub mod locations;
 pub mod obs;
 pub mod platform;
 pub mod report;
+pub mod resume;
 pub mod scan;
 pub mod setup;
 pub mod store;
