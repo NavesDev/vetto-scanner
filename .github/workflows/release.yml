@@ -1,10 +1,16 @@
 # D11, stable channel: release-please keeps a release PR open on main;
 # merging it tags vX.Y.Z, and this workflow attaches the installer.
+# To rebuild the files of an existing release, run it by hand with its tag.
 name: Release
 
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to rebuild and upload again (for example v0.1.0)
+        required: true
 
 permissions:
   contents: write
@@ -12,6 +18,7 @@ permissions:
 
 jobs:
   release-please:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     outputs:
       created: ${{ steps.rp.outputs.release_created }}
@@ -25,12 +32,18 @@ jobs:
 
   installer:
     needs: release-please
-    if: needs.release-please.outputs.created == 'true'
+    # always(): a run by hand skips release-please.
+    if: >-
+      always() &&
+      (github.event_name == 'workflow_dispatch' ||
+       (needs.release-please.result == 'success' && needs.release-please.outputs.created == 'true'))
     runs-on: windows-latest
+    env:
+      TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || needs.release-please.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.release-please.outputs.tag }}
+          ref: ${{ env.TAG }}
       - id: build
         uses: ./.github/actions/build-installer
         env:
@@ -40,14 +53,18 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.release-please.outputs.tag }}
         run: |
           $exe = "${{ steps.build.outputs.installer }}"
           # The release notes release-please wrote (from CHANGELOG.md) are what
           # the update screen shows.
-          $body = gh release view $env:TAG --json body --jq .body
+          # PowerShell returns one string per line, so join them back.
+          $body = (gh release view $env:TAG --json body --jq .body) -join "`n"
+          if ($LASTEXITCODE -ne 0) { throw "cannot read the release notes of $env:TAG" }
+          # A rebuild replaces the SHA-256 line instead of adding another.
+          $body = ($body -split "\*\*Installer SHA-256:\*\*")[0].TrimEnd()
           # D11: Vetto reads releases/latest/download/update.json.
           ./scripts/write-update-manifest.ps1 -Installer $exe -Version "${{ steps.build.outputs.version }}" -Tag $env:TAG -Notes $body
           gh release upload $env:TAG $exe "$exe.sha256" "$exe.sig" update.json --clobber
+          if ($LASTEXITCODE -ne 0) { throw "upload failed" }
           $note = "`n`n**Installer SHA-256:** ``${{ steps.build.outputs.sha256 }}``"
           gh release edit $env:TAG --notes "$body$note"
