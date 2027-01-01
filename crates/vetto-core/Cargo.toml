@@ -1,0 +1,27 @@
+[package]
+name = "vetto-core"
+description = "Rules, engines, verdicts and reports for Vetto (D1)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+sha2 = "0.10"
+walkdir = "2"
+keyring = { version = "3", features = ["windows-native"] }
+serde_json.workspace = true
+ureq = { version = "2", default-features = false, features = ["tls"] }
+semver = "1"
+minisign-verify = "0.2"
+base64 = "0.22"
+
+[dev-dependencies]
+mockito = "1"
+jsonschema = { version = "0.33", default-features = false }
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -1,0 +1,25 @@
+[package]
+name = "vetto-app"
+description = "Vetto desktop app (Tauri 2)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "vetto-app"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+vetto-core = { path = "../../crates/vetto-core" }
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

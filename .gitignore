@@ -1,0 +1,9 @@
+/target/
+node_modules/
+dist/
+*.log
+.env
+*.tmp
+/app/src-tauri/gen/
+/app/src-tauri/clamav/
+/app/src-tauri/bin/
